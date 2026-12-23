@@ -14,7 +14,7 @@ title is already the heading).
     <div class="vote-body">
         {% if item.agenda and not hide_agenda %}
         <p class="vote-agenda">
-            {% if item.agenda.number is not None %}§{{ item.agenda.number }} · {% endif %}{{ item.agenda.title }}
+            {% if item.agenda.number is not None %}§{{ item.agenda.number }} · {% endif %}{% if item.vote.agenda_item_id %}<a href="{% url 'website:agenda-item' item.vote.agenda_item_id %}">{{ item.agenda.title }}</a>{% else %}{{ item.agenda.title }}{% endif %}
         </p>
         {% endif %}
         {% if item.vote.proposition %}<p class="vote-proposition"><strong>Omröstningsproposition:</strong> {{ item.vote.proposition }}</p>{% endif %}

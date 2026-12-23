@@ -92,7 +92,7 @@ dyra att återskapa) kopieras som standard till `backups/derived-<tidsstämpel>/
 | Fetch/HTTP | `ingestion/fetch.py` — timeouts, begränsade retries, PDF-validering |
 | IR-extraktion | `ingestion/ir.py` — xberg renderar PDF till strukturerad markdown (rubrikträd, tabeller, sidtext), OCR via tesseract (swe), sidecar-JSON i `data/derived/` |
 | Pipeline | `ingestion/pipeline.py` — orkestrering, korta transaktioner, locking, versionering |
-| Parsning (stage C) | `ingestion/votes.py` + `ingestion/decisions.py` — grammatik över plattad markdown; `ingestion/cases.py` — ärendestygning via diarienummer |
+| Parsning (stage C) | `ingestion/votes.py` + `ingestion/decisions.py` — grammatik över plattad markdown; `ingestion/agenda_links.py` — kopplar beslut och röstningar till mötets ärendepunkter via titlar; `ingestion/cases.py` — ärendestygning via diarienummer |
 | Sök | `search/` — FTS5 per dokumentversion (unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `search/forms.py`, sidreferens per träff, escapade snippet-markeringar |
 | Webb | `website/` — serverrenderade mallar + HTMX; Sök, Möten, Mötesdetalj, Dokumentdetalj (markdown), Versioner, Status |
 | AI (BYO-modell) | `static/js/ai.js` + Inställningar-sidan — sammanfattning direkt från webbläsaren |
@@ -150,8 +150,9 @@ Completions-API (t.ex. OpenRouter: bas-URL `https://openrouter.ai/api/v1`).
   raderar aldrig insamlat material.
 - Ärendenummer, protokollparagrafnummer och diarienummer är separata fält.
   Okänd metadata förblir okänd — inget härleds.
-- Parsad data (röstningar, beslut) refererar bara dokumentversionen just nu;
-  sid-/partsreferenser återkommer senare ur IR-sidocachen.
+- Protokollets paragrafnummer löper över hela året, medan ärendenumren börjar om
+  vid varje möte. Beslut och röstningar kopplas därför till ärendepunkter via
+  titeln, aldrig via numret. Utan tydlig motsvarighet lämnas de okopplade.
 
 ### Kända begränsningar (MVP)
 

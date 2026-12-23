@@ -322,9 +322,8 @@ def meeting_detail_view(request, pk):
     for association in associations:
         grouped[_TYPE_LABELS.get(association.document.doc_type, association.document.doc_type)].append(association)
 
-    # Recorded votes for this meeting's documents' current versions. Votes
-    # reach agenda items through each document's association; protocols (no
-    # item binding) get their chip on the document entry instead.
+    # Recorded votes and decisions of this meeting's current versions, shown on
+    # the agenda item they are linked to.
     current_version_ids = {
         association.document.current_version_id
         for association in associations
@@ -340,31 +339,21 @@ def meeting_detail_view(request, pk):
         votes_by_document[vote.document_version.document_id].append(vote)
 
     votes_by_item: dict[int, list[Vote]] = defaultdict(list)
-    for association in associations:
-        if association.agenda_item_id:
-            votes_by_item[association.agenda_item_id].extend(
-                votes_by_document.get(association.document_id, [])
-            )
+    for vote in votes:
+        if vote.agenda_item_id:
+            votes_by_item[vote.agenda_item_id].append(vote)
 
-    # Parsed decisions mapped onto agenda items via the printed § number
-    # (document-level attribution: no decision FK).
-    number_to_item = {item.agenda_number: item.pk for item in agenda_items if item.agenda_number is not None}
-    decision_by_item: dict[int, Decision] = {}
-    if current_version_ids:
-        for decision in (
-            Decision.objects.filter(document_version_id__in=current_version_ids)
-            .select_related("document_version__document")
-            .order_by("sequence")
-        ):
-            target = number_to_item.get(decision.printed_agenda_number)
-            if target:
-                decision_by_item.setdefault(target, decision)
+    decisions_by_item: dict[int, list[Decision]] = defaultdict(list)
+    for decision in Decision.objects.filter(
+        document_version_id__in=current_version_ids, agenda_item__isnull=False
+    ).order_by("sequence"):
+        decisions_by_item[decision.agenda_item_id].append(decision)
 
     agenda_rows = [
         {
             "item": item,
             "votes": votes_by_item.get(item.pk, []),
-            "decision": decision_by_item.get(item.pk),
+            "decisions": decisions_by_item.get(item.pk, []),
         }
         for item in agenda_items
     ]
@@ -569,7 +558,7 @@ def decisions_view(request):
 
     decisions = (
         base.select_related("document_version__document")
-        .prefetch_related("tags__topic")
+        .prefetch_related("votes__document_version", "tags__topic")
         .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
         .order_by("-meeting_date", "document_version_id", "sequence")
     )
@@ -577,12 +566,6 @@ def decisions_view(request):
         decisions = decisions.filter(outcome=outcome)
     if year:
         decisions = decisions.filter(meeting_date__year=year)
-
-    # Votes are matched to decisions within the same protocol version by the
-    # printed agenda number (document-level attribution: no FK).
-    votes_by_key: dict[tuple[int, int], list[Vote]] = defaultdict(list)
-    for vote in Vote.objects.filter(document_version_id__in=current_ids, printed_agenda_number__isnull=False):
-        votes_by_key[(vote.document_version_id, vote.printed_agenda_number)].append(vote)
 
     cases = _cases_by_dnr(decision.printed_dnr for decision in decisions)
     rows = []
@@ -595,7 +578,7 @@ def decisions_view(request):
                 "document": document,
                 "meeting": association.meeting if association else None,
                 "subject": decision.printed_agenda_title,
-                "votes": votes_by_key.get((decision.document_version_id, decision.printed_agenda_number), []),
+                "votes": decision.votes.all(),
                 "case": cases.get(normalize_dnr(decision.printed_dnr)),
             }
         )
@@ -641,24 +624,14 @@ def case_view(request, dnr):
             for decision in Decision.objects.filter(document_version_id__in=current_protocol_ids)
             .exclude(printed_dnr="")
             .select_related("document_version__document")
-            .prefetch_related("tags__topic")
+            .prefetch_related(
+                "tags__topic", "votes__records", "votes__reservations", "votes__document_version__document"
+            )
             .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
             if normalize_dnr(decision.printed_dnr) == dnr
         ),
         key=lambda decision: (decision.meeting_date or datetime.date.min, decision.sequence),
     )
-
-    # Votes matched to decisions by printed agenda number within the same
-    # protocol version (document-level attribution: no FK).
-    votes_by_key: dict[tuple[int, int], list[Vote]] = defaultdict(list)
-    protocol_votes = (
-        Vote.objects.filter(document_version_id__in=current_protocol_ids, printed_agenda_number__isnull=False)
-        .select_related("document_version__document")
-        .prefetch_related("records", "reservations")
-        .order_by("document_version_id", "sequence")
-    )
-    for vote in protocol_votes:
-        votes_by_key[(vote.document_version_id, vote.printed_agenda_number)].append(vote)
 
     decision_rows = []
     for decision in decisions:
@@ -671,7 +644,7 @@ def case_view(request, dnr):
                     if decision.document_version.document.associations.exists()
                     else None
                 ),
-                "votes": votes_by_key.get((decision.document_version_id, decision.printed_agenda_number), []),
+                "votes": decision.votes.all(),
             }
         )
 
@@ -717,23 +690,14 @@ def agenda_item_view(request, pk):
             "document__current_version_id", flat=True
         )
     )
-    # Decisions match by printed § number only (document-level attribution).
-    decisions = []
-    if item.agenda_number is not None:
-        decisions = list(
-            Decision.objects.filter(document_version_id__in=current_ids, printed_agenda_number=item.agenda_number)
-            .select_related("document_version__document")
-            .prefetch_related("tags__topic")
-            .order_by("document_version_id", "sequence")
-        )
-
-    # Votes of the meeting's documents bound to this agenda item; votes carry
-    # no agenda-item FK, so binding follows each document's association.
-    bound_doc_ids = list(
-        DocumentAssociation.objects.filter(agenda_item=item).values_list("document_id", flat=True)
+    decisions = list(
+        item.decisions.filter(document_version_id__in=current_ids)
+        .select_related("document_version__document")
+        .prefetch_related("tags__topic")
+        .order_by("document_version_id", "sequence")
     )
     votes = (
-        Vote.objects.filter(document_version__document_id__in=bound_doc_ids, document_version_id__in=current_ids)
+        item.votes.filter(document_version_id__in=current_ids)
         .select_related("document_version__document")
         .prefetch_related("records", "reservations")
         .order_by("document_version_id", "sequence")

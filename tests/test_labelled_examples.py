@@ -14,8 +14,8 @@ def test_migration_preserves_manual_examples_and_removes_overrides(stored_versio
     version.markdown = "Texten handlar om ett bibliotek."
     version.save(update_fields=["markdown"])
     old = [("core", "0010_decision_page_vote_page_documentpage")]
-    new = [("core", "0011_labelled_examples")]
     executor = MigrationExecutor(connection)
+    new = executor.loader.graph.leaf_nodes("core")  # the checks below use the current models
     executor.migrate(old)
     try:
         apps = executor.loader.project_state(old).apps

@@ -2,7 +2,7 @@
 {% block title %}{{ item.title }} — {{ meeting.date|date:"Y-m-d" }}{% endblock %}
 {% block content %}
 <h1>
-    {% if item.agenda_number is not None %}§{{ item.agenda_number }}{% if item.agenda_number_end %}–{{ item.agenda_number_end }}{% endif %} · {% endif %}{{ item.title }}
+    {% if item.agenda_number is not None %}Punkt {{ item.agenda_number }}{% if item.agenda_number_end %}–{{ item.agenda_number_end }}{% endif %} · {% endif %}{{ item.title }}
 </h1>
 <p class="meta">
     <a href="{% url 'website:meeting-detail' meeting.pk %}">{{ meeting.date|date:"Y-m-d" }} — {{ meeting.title }}</a>
@@ -14,6 +14,7 @@
 <h2>Beslut</h2>
 {% for row in decision_rows %}
 <div class="decision-entry">
+    {% if row.decision.printed_agenda_number %}<p class="meta">Protokollet §{{ row.decision.printed_agenda_number }} · {{ row.decision.printed_agenda_title }}</p>{% endif %}
     <p class="decision-entry-text">
         {% if row.decision.outcome != 'annat' %}<span class="vote-type vote-type-{{ row.decision.outcome }}">{{ row.decision.get_outcome_display }}</span>{% endif %}
         {{ row.decision.decision_text }}

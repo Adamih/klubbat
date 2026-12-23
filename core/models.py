@@ -219,8 +219,8 @@ class Vote(models.Model):
     """One recorded vote (stage C output), parsed from a version's markdown.
 
     Only the latest parse is kept: re-extraction deletes and recreates the rows.
-    Attribution is document-level for now: the printed agenda item is carried
-    as printed metadata, without page or part references.
+    The printed § and title are kept as printed; the links to the decision and
+    the meeting's agenda item are derived by ingestion/agenda_links.py.
     """
 
     class Stance(models.TextChoices):
@@ -251,6 +251,12 @@ class Vote(models.Model):
     # ..."), used as the vote's subject.
     printed_agenda_number = models.IntegerField(null=True, blank=True)
     agenda_title = models.CharField(max_length=300, blank=True)
+    agenda_item = models.ForeignKey(
+        AgendaItem, null=True, blank=True, on_delete=models.SET_NULL, related_name="votes"
+    )
+    decision = models.ForeignKey(
+        "core.Decision", null=True, blank=True, on_delete=models.SET_NULL, related_name="votes"
+    )
     # Printed page of the vote's result sentence in the source PDF (best-effort
     # text match; null when the page could not be located).
     page = models.IntegerField(null=True, blank=True)
@@ -318,9 +324,9 @@ class CaseDocument(models.Model):
 class Decision(models.Model):
     """One recorded decision (stage C output), parsed from a protocol's
     "§ N <title> … Beslut" block. Most decisions are unanimous and never reach
-    a Vote; the printed decision text is the content. Attribution is
-    document-level for now: the printed agenda item/dnr are carried as printed
-    metadata, without page or part references."""
+    a Vote; the printed decision text is the content. The printed §, title and
+    dnr are kept as printed; the link to the meeting's agenda item is derived
+    by ingestion/agenda_links.py."""
 
     class Outcome(models.TextChoices):
         BIFALL = "bifall", "Bifall"
@@ -334,11 +340,14 @@ class Decision(models.Model):
 
     document_version = models.ForeignKey(DocumentVersion, on_delete=models.CASCADE, related_name="decisions")
     sequence = models.IntegerField()  # order of the decision within the version
-    # Agenda item as printed in the protocol heading, used as the subject when
-    # no AgendaItem row matches.
+    # The protocol's § number runs through the year; it is not the meeting's
+    # agenda number.
     printed_agenda_number = models.IntegerField(null=True, blank=True)
     printed_agenda_title = models.CharField(max_length=300, blank=True)
     printed_dnr = models.CharField(max_length=100, blank=True)
+    agenda_item = models.ForeignKey(
+        AgendaItem, null=True, blank=True, on_delete=models.SET_NULL, related_name="decisions"
+    )
     decision_text = models.TextField()
     outcome = models.CharField(max_length=20, choices=Outcome.choices, default=Outcome.ANNAT)
     # Printed page of the decision block in the source PDF (best-effort).

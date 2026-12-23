@@ -43,7 +43,7 @@ from core.models import (
     Meeting,
 )
 
-from . import cases, decisions, ir, votes
+from . import agenda_links, cases, decisions, ir, votes
 from .adapters.base import SourceAdapter
 from .adapters.uppsala import get_adapter_class
 from .fetch import Fetcher, FetchError, looks_like_pdf
@@ -436,6 +436,8 @@ def extract_votes(
         stats["records"] += created_records
     if stats["failures"]:
         run.save(update_fields=["failures"])
+    # Re-parsed rows are new rows, and the agenda may have changed since.
+    agenda_links.link_agenda_items()
     return stats
 
 
@@ -486,6 +488,8 @@ def extract_decisions(
         stats["decisions"] += created
     if stats["failures"]:
         run.save(update_fields=["failures"])
+    # Re-parsed rows are new rows, and the agenda may have changed since.
+    agenda_links.link_agenda_items()
     return stats
 
 
