@@ -235,3 +235,20 @@ def test_decisions_page_shows_topic_chips(client, stored_version, classified):
     content = res.content.decode()
     assert "topic-chip" in content
     assert "amne=skola" in content
+
+
+@pytest.mark.parametrize(
+    ("available", "capability", "expected"),
+    [
+        (False, None, "cpu"),
+        (True, (6, 1), "cpu"),  # visible GPU, but no kernels for it in this build
+        (True, (8, 6), "cuda"),
+    ],
+)
+def test_device_requires_supported_gpu(monkeypatch, available, capability, expected):
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: available)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _index: capability)
+    monkeypatch.setattr(torch.cuda, "get_arch_list", lambda: ["sm_75", "sm_86"])
+    assert classify._device() == expected

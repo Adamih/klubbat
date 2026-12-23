@@ -166,6 +166,24 @@ LIST_DOCUMENT_RE = re.compile(
 _model = None
 
 
+def _device() -> str:
+    """CUDA only when this torch build ships kernels for the GPU's architecture.
+
+    torch.cuda.is_available() is true even for GPUs older than the build's
+    minimum arch (e.g. an sm_61 laptop GPU on a cu130 wheel), which then
+    fails at the first kernel launch.
+    """
+    import torch
+
+    if not torch.cuda.is_available():
+        return "cpu"
+    major, minor = torch.cuda.get_device_capability(0)
+    if f"sm_{major}{minor}" not in torch.cuda.get_arch_list():
+        log.info("GPU sm_%d%d unsupported by this torch build; embedding on CPU", major, minor)
+        return "cpu"
+    return "cuda"
+
+
 def embed_texts(texts: list[str]) -> "list[list[float]]":
     """Embed texts with the Swedish sentence-BERT model (lazy-loaded)."""
     global _model
@@ -175,7 +193,7 @@ def embed_texts(texts: list[str]) -> "list[list[float]]":
         from sentence_transformers import SentenceTransformer
 
         log.info("Loading embedding model %s (first run downloads it)", EMBEDDING_MODEL)
-        _model = SentenceTransformer(EMBEDDING_MODEL)
+        _model = SentenceTransformer(EMBEDDING_MODEL, device=_device())
     vectors = _model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
     return [v.tolist() for v in vectors]
 
