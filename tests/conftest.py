@@ -1,6 +1,8 @@
 """Shared fixtures: a small synthetic meeting + document with a real tiny PDF."""
 
 import hashlib
+import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,27 @@ from django.core.management import call_command
 from core.models import Authority, Body, Document, DocumentAssociation, DocumentVersion, Meeting
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_file_logging():
+    """Keep test output out of the real data/logs/app.log."""
+    root = logging.getLogger()
+    for handler in [h for h in root.handlers if isinstance(h, RotatingFileHandler)]:
+        root.removeHandler(handler)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_dirs(settings, monkeypatch, tmp_path):
+    """Point every storage path at a per-test directory, never the real data/."""
+    from ingestion import pipeline
+
+    data = tmp_path / "data"
+    settings.DATA_DIR = data
+    settings.ORIGINALS_DIR = data / "originals"
+    settings.SNAPSHOTS_DIR = data / "snapshots"
+    settings.DERIVED_DIR = data / "derived"
+    monkeypatch.setattr(pipeline, "LOCK_PATH", data / "ingestion.lock")
 
 
 def _make_pdf_bytes() -> bytes:
