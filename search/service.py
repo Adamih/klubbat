@@ -147,7 +147,20 @@ def search(
         row["page_start"] = _snippet_page(row["version_id"], snippet_raw)
         results.append(row)
     return {"total": total, "results": results}
-    return {"total": total, "results": results}
+
+
+def matching_document_ids(match_expr: str) -> set[int]:
+    """All documents whose current version matches, without snippets or ranking."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT d.id FROM search_documentfts f
+            JOIN core_document d ON d.current_version_id = f.rowid
+            WHERE search_documentfts MATCH %s
+            """,
+            [match_expr],
+        )
+        return {document_id for (document_id,) in cursor.fetchall()}
 
 
 def fts_row_count() -> int:

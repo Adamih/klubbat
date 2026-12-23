@@ -1,215 +1,72 @@
-# Sökevaluering (FTS5 vs. direktsökning i chunktext)
+# Sökevaluering: exakta ord, prefix och ordformer
 
-| Sökterm | Kända dokument (direktscan) | Träffade av FTS | Missade | Status |
-|---|---|---|---|---|
-| Sommarteatern | 10 | 10 | 0 | OK |
-| Gränby | 53 | 49 | 4 | MISS |
-| Stenhagen | 49 | 41 | 8 | MISS |
-| Fyrishov | 36 | 27 | 9 | MISS |
-| Detaljplan | 87 | 50 | 37 | MISS |
-| kollektivtrafik | 106 | 83 | 23 | MISS |
-| massflyktsdirektivet | 5 | 4 | 1 | MISS |
-| skyddsbehövande | 6 | 6 | 0 | OK |
-| Evelina Solem | 53 | 53 | 0 | OK |
-| Ehsan Nasari | 186 | 183 | 3 | MISS |
-| arvodering | 1 | 1 | 0 | OK |
-| Kulturhuset | 3 | 3 | 0 | OK |
-| dnr 402-3236 | 3 | 3 | 0 | OK |
-| dnr 4277-2023 | 2 | 2 | 0 | OK |
-| dnr 2852–2016 | 3 | 3 | 0 | OK |
+Facit är handskrivna böjningsformer per ord (`docs/search_evaluation.py`);
+sammansättningar räknas inte. Varje form som finns i indexet används som sökning,
+och raden visar medelvärdet. Täckning = andel relevanta dokument som hittas,
+precision = andel träffar som är relevanta.
 
-Total missade: **85** av 15 termer.
+## Utvecklingsord
 
-Kända orsaker till missade träffar (verifierade 2026-09-28, inte maskerade):
-1. **Böjningsformer.** Alla saknade träffar beror på svenska böjningar:
-   'Detaljplan' → 'detaljplanen/detaljplanerna/detaljplanering',
-   'Fyrishov' → 'fyrishovs', 'massflyktsdirektivet' → '-ets'. FTS matchar
-   hela ord; LIKE i kontrollen matchar delsträngar. Prefix-sökning
-   (t.ex. `detaljplan*`) kringgår problemet redan idag. Svensk stemning
-   är medvetet uppdragen tills sökkvalitetsarbetet prioriterar den —
-   denna mätning är det belägg specen efterfrågar.
-2. Inga träffar gick förlorade till OCR-luckor eller indexfel.
-[
- {
-  "term": "Sommarteatern",
-  "expected": 10,
-  "found": 10,
-  "missed": []
- },
- {
-  "term": "Gränby",
-  "expected": 53,
-  "found": 49,
-  "missed": [
-   74,
-   107,
-   389,
-   455
-  ]
- },
- {
-  "term": "Stenhagen",
-  "expected": 49,
-  "found": 41,
-  "missed": [
-   39,
-   48,
-   147,
-   173,
-   238,
-   255,
-   291,
-   515
-  ]
- },
- {
-  "term": "Fyrishov",
-  "expected": 36,
-  "found": 27,
-  "missed": [
-   84,
-   225,
-   257,
-   259,
-   260,
-   261,
-   288,
-   371,
-   520
-  ]
- },
- {
-  "term": "Detaljplan",
-  "expected": 87,
-  "found": 50,
-  "missed": [
-   4,
-   13,
-   24,
-   31,
-   37,
-   48,
-   54,
-   74,
-   87,
-   104,
-   112,
-   120,
-   139,
-   146,
-   158,
-   172,
-   193,
-   201,
-   220,
-   237,
-   254,
-   256,
-   257,
-   260,
-   267,
-   309,
-   345,
-   350,
-   388,
-   406,
-   421,
-   438,
-   472,
-   485,
-   493,
-   512,
-   515
-  ]
- },
- {
-  "term": "kollektivtrafik",
-  "expected": 106,
-  "found": 83,
-  "missed": [
-   27,
-   47,
-   50,
-   79,
-   84,
-   87,
-   133,
-   142,
-   168,
-   204,
-   233,
-   248,
-   309,
-   374,
-   408,
-   417,
-   422,
-   438,
-   443,
-   467,
-   468,
-   485,
-   515
-  ]
- },
- {
-  "term": "massflyktsdirektivet",
-  "expected": 5,
-  "found": 4,
-  "missed": [
-   112
-  ]
- },
- {
-  "term": "skyddsbehövande",
-  "expected": 6,
-  "found": 6,
-  "missed": []
- },
- {
-  "term": "Evelina Solem",
-  "expected": 53,
-  "found": 53,
-  "missed": []
- },
- {
-  "term": "Ehsan Nasari",
-  "expected": 186,
-  "found": 183,
-  "missed": [
-   386,
-   411,
-   449
-  ]
- },
- {
-  "term": "arvodering",
-  "expected": 1,
-  "found": 1,
-  "missed": []
- },
- {
-  "term": "Kulturhuset",
-  "expected": 3,
-  "found": 3,
-  "missed": []
- },
- {
-  "term": "dnr 402-3236",
-  "expected": 3,
-  "found": 3,
-  "missed": []
- },
- {
-  "term": "dnr 4277-2023",
-  "expected": 2,
-  "found": 2,
-  "missed": []
- },
- {
-  "term": "dnr 2852–2016",
-  "expected": 3,
-  "found": 3,
-  "missed": []
- }
-]
+| Ord | Former | Relevanta | Exakt (täckning / precision) | Prefix (täckning / precision) | Ordformer (täckning / precision) |
+|---|---|---|---|---|---|
+| detaljplan | 7 | 46 | 36% / 100% | 41% / 96% | 88% / 100% |
+| kollektivtrafik | 4 | 54 | 43% / 100% | 52% / 89% | 100% / 100% |
+| skola | 8 | 119 | 31% / 100% | 36% / 100% | 88% / 100% |
+| förskola | 7 | 54 | 28% / 100% | 29% / 100% | 86% / 100% |
+| motion | 5 | 118 | 49% / 100% | 50% / 99% | 100% / 100% |
+| Fyrishov | 2 | 25 | 72% / 100% | 86% / 100% | 100% / 100% |
+| badhus | 2 | 13 | 62% / 100% | 62% / 100% | 100% / 100% |
+| cykelbana | 4 | 17 | 50% / 100% | 50% / 100% | 100% / 100% |
+| Gränby | 2 | 38 | 53% / 100% | 57% / 90% | 100% / 100% |
+| Stenhagen | 2 | 38 | 57% / 100% | 66% / 100% | 100% / 100% |
+| Sommarteatern | 3 | 2 | 67% / 100% | 83% / 100% | 100% / 100% |
+| budget | 5 | 115 | 25% / 100% | 27% / 98% | 100% / 100% |
+| bibliotek | 6 | 22 | 29% / 100% | 43% / 98% | 100% / 100% |
+| äldreboende | 3 | 13 | 46% / 100% | 67% / 98% | 100% / 100% |
+| lärare | 5 | 33 | 33% / 100% | 35% / 100% | 100% / 100% |
+| träd | 6 | 31 | 28% / 100% | 30% / 88% | 100% / 65% |
+| bostad | 8 | 67 | 27% / 100% | 38% / 91% | 100% / 100% |
+| avgift | 8 | 45 | 29% / 100% | 42% / 97% | 88% / 100% |
+| park | 6 | 39 | 29% / 100% | 37% / 82% | 87% / 91% |
+| simhall | 4 | 19 | 38% / 100% | 42% / 100% | 100% / 100% |
+| interpellation | 5 | 161 | 28% / 100% | 28% / 100% | 100% / 100% |
+| reservation | 3 | 89 | 40% / 100% | 60% / 100% | 100% / 100% |
+| trygghet | 3 | 90 | 54% / 100% | 76% / 90% | 100% / 100% |
+| hyresrätt | 5 | 18 | 33% / 100% | 52% / 88% | 100% / 100% |
+| cykel | 5 | 43 | 28% / 100% | 37% / 95% | 100% / 100% |
+| nämnd | 8 | 144 | 30% / 100% | 41% / 94% | 89% / 92% |
+| gata | 7 | 57 | 27% / 100% | 29% / 100% | 86% / 100% |
+| företag | 6 | 71 | 27% / 100% | 35% / 92% | 100% / 100% |
+| barn | 6 | 113 | 32% / 100% | 34% / 99% | 72% / 100% |
+| strand | 4 | 9 | 33% / 100% | 33% / 81% | 100% / 100% |
+| elev | 8 | 59 | 36% / 100% | 47% / 99% | 90% / 100% |
+| ärende | 5 | 194 | 36% / 100% | 51% / 100% | 100% / 100% |
+| Solem | 2 | 29 | 52% / 100% | 52% / 100% | 100% / 100% |
+| Nasari | 2 | 105 | 61% / 100% | 61% / 100% | 61% / 100% |
+| **Medel** | | | **40% / 100%** | **47% / 96%** | **95% / 98%** |
+
+## Kontrollord (ej använda vid utveckling)
+
+| Ord | Former | Relevanta | Exakt (täckning / precision) | Prefix (täckning / precision) | Ordformer (täckning / precision) |
+|---|---|---|---|---|---|
+| väg | 7 | 98 | 26% / 100% | 34% / 93% | 100% / 92% |
+| lokal | 6 | 89 | 29% / 100% | 36% / 93% | 100% / 77% |
+| kostnad | 5 | 121 | 42% / 100% | 66% / 94% | 85% / 100% |
+| förening | 8 | 84 | 31% / 100% | 47% / 95% | 89% / 100% |
+| buss | 6 | 29 | 34% / 100% | 43% / 94% | 100% / 100% |
+| skog | 6 | 24 | 30% / 100% | 44% / 88% | 100% / 100% |
+| ungdom | 8 | 58 | 21% / 100% | 39% / 95% | 89% / 100% |
+| verksamhet | 8 | 203 | 32% / 100% | 40% / 99% | 100% / 100% |
+| klass | 4 | 22 | 42% / 100% | 55% / 84% | 100% / 73% |
+| nyhet | 3 | 15 | 38% / 100% | 67% / 98% | 100% / 100% |
+| resa | 5 | 26 | 38% / 100% | 47% / 85% | 100% / 84% |
+| skatt | 4 | 35 | 38% / 100% | 49% / 85% | 100% / 90% |
+| plats | 6 | 167 | 30% / 100% | 33% / 100% | 64% / 100% |
+| lägenhet | 4 | 29 | 34% / 100% | 50% / 98% | 100% / 100% |
+| avtal | 6 | 58 | 29% / 100% | 39% / 95% | 100% / 98% |
+| bidrag | 5 | 67 | 26% / 100% | 32% / 96% | 100% / 100% |
+| medborgare | 5 | 63 | 33% / 100% | 38% / 100% | 100% / 100% |
+| politiker | 4 | 39 | 31% / 100% | 37% / 100% | 76% / 66% |
+| bro | 5 | 46 | 34% / 100% | 43% / 84% | 42% / 100% |
+| **Medel** | | | **32% / 100%** | **44% / 93%** | **92% / 94%** |
+

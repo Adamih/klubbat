@@ -7,6 +7,7 @@ MATCH grammar.
 """
 
 import re
+from collections.abc import Callable
 
 _TOKEN = re.compile(r"\w+", re.UNICODE)
 _TOKEN_STAR = re.compile(r"(\w+)\*")
@@ -18,7 +19,12 @@ MAX_QUERY_CHARS = 200
 _FTS_KEYWORDS = {"and", "or", "not", "near"}
 
 
-def build_match_query(user_input: str) -> str:
+def build_match_query(user_input: str, expand: Callable[[str], list[str]] | None = None) -> str:
+    """Build the MATCH expression; all terms must match.
+
+    expand maps a plain word to its alternative forms. Quoted phrases and
+    explicit prefixes are always matched as written.
+    """
     if not user_input:
         return ""
     query = user_input.strip()[:MAX_QUERY_CHARS]
@@ -48,4 +54,16 @@ def build_match_query(user_input: str) -> str:
         if term.lower() not in seen:
             seen.add(term.lower())
             unique.append(term)
-    return " ".join(unique)
+    if expand is None:
+        return " ".join(unique)
+    return " AND ".join(_any_form(term, expand) for term in unique)
+
+
+def _any_form(term: str, expand: Callable[[str], list[str]]) -> str:
+    if term.startswith('"') or term.endswith("*"):
+        return term
+    forms = expand(term)
+    if len(forms) == 1:
+        return term
+    # Quoted, so an indexed form can never be read as an FTS operator.
+    return "(" + " OR ".join(f'"{form}"' for form in forms) + ")"

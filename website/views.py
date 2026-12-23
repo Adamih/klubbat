@@ -31,6 +31,7 @@ from core.models import (
 from core.dnrs import clean_title, normalize_dnr
 from core.parties import party_css_class, party_label
 from search import service
+from search.forms import word_forms
 from search.query import build_match_query
 
 PAGE_SIZE = 20
@@ -244,7 +245,7 @@ def search_view(request):
         )
 
     if query:
-        match_expr = build_match_query(query)
+        match_expr = build_match_query(query, expand=word_forms)
         if not match_expr:
             error = "Sökfrågan innehöll inga sökbara ord."
         else:
