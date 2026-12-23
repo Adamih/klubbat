@@ -14,6 +14,7 @@ DECO_RE = re.compile(r"[*`#]+")
 WS_RE = re.compile(r"\s+")
 
 NEEDLE_CHARS = 80
+PREFILTER_WORDS = 3
 
 
 def normalize_for_match(text: str) -> str:
@@ -31,7 +32,12 @@ def find_page(version_id: int, needle: str) -> int | None:
     target = normalize_for_match(needle)[:NEEDLE_CHARS]
     if len(target) < 20:
         return None
-    for page in DocumentPage.objects.filter(document_version_id=version_id).order_by("number"):
+    pages = DocumentPage.objects.filter(document_version_id=version_id)
+    # Normalizing every page of a long document is slow. A word of the target
+    # is unbroken in the raw text too, so let the database skip other pages.
+    for word in sorted(target.split(), key=len, reverse=True)[:PREFILTER_WORDS]:
+        pages = pages.filter(text__contains=word)
+    for page in pages.order_by("number"):
         if target in normalize_for_match(page.text):
             return page.number
     return None

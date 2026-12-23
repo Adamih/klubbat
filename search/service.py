@@ -30,8 +30,7 @@ WITH matched AS (
         d.doc_type AS doc_type,
         d.primary_source_url AS source_url,
         dv.sha256 AS sha256,
-        bm25(search_documentfts, 5.0, 1.0) AS rank,
-        snippet(search_documentfts, 1, '⟦', '⟧', ' … ', 24) AS snippet_raw
+        bm25(search_documentfts, 5.0, 1.0) AS rank
     FROM search_documentfts f
     JOIN core_documentversion dv ON dv.id = f.rowid
     JOIN core_document d ON d.id = dv.document_id
@@ -72,6 +71,14 @@ _RESULTS_SQL = _MATCHED_SQL + """
 SELECT * FROM matched
 ORDER BY rank
 LIMIT :limit OFFSET :offset
+"""
+
+# Snippets are slow to build for long documents, so they are fetched only for
+# the page of results being shown, never for every match.
+_SNIPPETS_SQL = """
+SELECT rowid, snippet(search_documentfts, 1, '⟦', '⟧', ' … ', 24)
+FROM search_documentfts
+WHERE search_documentfts MATCH %s AND rowid IN ({ids})
 """
 
 _COUNT_SQL = _MATCHED_SQL + """
@@ -139,10 +146,16 @@ def search(
         rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
         cursor.execute(_COUNT_SQL, {k: v for k, v in params.items() if k not in ("limit", "offset")})
         total = cursor.fetchone()[0]
+        snippets = {}
+        if rows:
+            version_ids = [row["version_id"] for row in rows]
+            ids = ", ".join(["%s"] * len(version_ids))
+            cursor.execute(_SNIPPETS_SQL.format(ids=ids), [match_expr, *version_ids])
+            snippets = dict(cursor.fetchall())
 
     results = []
     for row in rows:
-        snippet_raw = row.pop("snippet_raw")
+        snippet_raw = snippets[row["version_id"]]
         row["snippet_html"] = _highlight(snippet_raw)
         row["page_start"] = _snippet_page(row["version_id"], snippet_raw)
         results.append(row)
