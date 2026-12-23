@@ -78,7 +78,7 @@ def finish_run(run: IngestionRun, *, ok: bool = True, error_summary: str = "") -
     else:
         run.status = IngestionRun.Status.SUCCESS
     run.error_summary = error_summary[:2000]
-    run.save(update_fields=["finished_at", "status", "error_summary"])
+    run.save(update_fields=["finished_at", "status", "error_summary", "failures"])
     return run
 
 
@@ -499,6 +499,16 @@ def classify_content(*, run, force: bool = False) -> dict:
     from . import classify
 
     return classify.classify_content(run=run, force=force)
+
+
+def _mark_failed(version: DocumentVersion, error: str, run: IngestionRun) -> None:
+    with transaction.atomic():
+        version.processing_status = DocumentVersion.Status.FAILED
+        version.processing_error = error[:1000]
+        version.save(update_fields=["processing_status", "processing_error"])
+        run.failures += 1
+        run.save(update_fields=["failures"])
+    log.error("Version %s failed: %s", version.pk, error)
 
 
 def retry_failed(run: IngestionRun, *, document_id: int | None = None, process: bool = True) -> dict:

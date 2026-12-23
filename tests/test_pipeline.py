@@ -1,6 +1,7 @@
 """Pipeline tests: IR extraction, idempotency, versioning, FTS sync."""
 
 import hashlib
+from types import SimpleNamespace
 
 import pytest
 from django.db import connection
@@ -140,3 +141,57 @@ def test_run_summary_and_finish():
     pipeline.finish_run(run2)
     assert run2.status == IngestionRun.Status.SUCCESS
     assert "meetings=" in _summary(run2)
+
+
+def test_extraction_failure_does_not_abort_run(stored_version, monkeypatch):
+    document, bad = stored_version
+    good = DocumentVersion.objects.create(
+        document=document,
+        sha256="b" * 64,
+        original_url=bad.original_url,
+        stored_path=bad.stored_path,
+        processing_status=DocumentVersion.Status.PENDING,
+    )
+
+    def extract(_path, _derived_dir, sha):
+        if sha == bad.sha256:
+            raise ValueError("corrupt PDF")
+        return SimpleNamespace(
+            markdown="Läsbar text", ocr_used=False, pages=[{"number": 1, "text": "Läsbar text"}]
+        )
+
+    monkeypatch.setattr(pipeline.ir, "_cached_ir", lambda version: None)
+    monkeypatch.setattr(pipeline.ir, "extract_ir", extract)
+    run = pipeline.begin_run("test")
+    pipeline.process_versions(run=run)
+    pipeline.finish_run(run)
+
+    bad.refresh_from_db()
+    good.refresh_from_db()
+    run.refresh_from_db()
+    assert bad.processing_status == DocumentVersion.Status.FAILED
+    assert bad.processing_error == "ValueError: corrupt PDF"
+    assert good.processing_status == DocumentVersion.Status.PROCESSED
+    assert run.failures == 1
+    assert run.status == IngestionRun.Status.PARTIAL
+
+
+def test_missing_original_marks_version_failed(stored_version):
+    _, version = stored_version
+    version.stored_path = "missing/original.pdf"
+    version.save(update_fields=["stored_path"])
+    run = pipeline.begin_run("test")
+    pipeline.process_versions(run=run, version_ids=[version.id])
+    version.refresh_from_db()
+    run.refresh_from_db()
+    assert version.processing_status == DocumentVersion.Status.FAILED
+    assert "stored file missing" in version.processing_error
+    assert run.failures == 1
+
+
+def test_finish_run_persists_failures():
+    run = pipeline.begin_run("test")
+    run.failures += 1  # some stages only count in memory
+    pipeline.finish_run(run)
+    run.refresh_from_db()
+    assert run.failures == 1
