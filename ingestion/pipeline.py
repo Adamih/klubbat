@@ -46,7 +46,6 @@ from core.models import (
 
 from . import agenda_links, cases, decisions, ir, votes
 from .adapters.base import SourceAdapter
-from .adapters.uppsala import get_adapter_class
 from .fetch import Fetcher, FetchError, looks_like_pdf
 from .locking import IngestionLock
 

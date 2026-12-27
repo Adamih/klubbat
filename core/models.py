@@ -7,6 +7,7 @@ part-level association can be reintroduced later without re-paying extraction.
 
 from django.db import models
 from django.db.models import Q
+from django.urls import reverse
 
 
 class Authority(models.Model):
@@ -281,7 +282,8 @@ class Vote(models.Model):
 
 class Case(models.Model):
     """An initiative (motion, interpellation, fråga) or committee case, keyed
-    on its diarienummer. The dnr is printed in the initiating document, the
+    on its authority and diarienummer: different municipalities use the same
+    board prefixes and running numbers. The dnr is printed in the initiating document, the
     committee report, and the protocol's decision heading, so it stitches the
     whole chain together. Built by the build_cases pass."""
 
@@ -292,16 +294,23 @@ class Case(models.Model):
         ARENDE = "arende", "Ärende"
         ANNAT = "annat", "Annat"
 
-    dnr = models.CharField(max_length=100, unique=True)
+    authority = models.ForeignKey(Authority, on_delete=models.CASCADE, related_name="cases")
+    dnr = models.CharField(max_length=100)
     title = models.CharField(max_length=400, blank=True)
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.ARENDE)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["authority", "dnr"], name="uniq_case_authority_dnr"),
+        ]
         ordering = ["dnr"]
 
     def __str__(self) -> str:
         return f"{self.dnr} {self.title[:60]}"
+
+    def get_absolute_url(self) -> str:
+        return reverse("website:case", args=[self.authority.slug, self.dnr])
 
 
 class CaseDocument(models.Model):

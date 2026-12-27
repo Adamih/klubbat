@@ -5,11 +5,15 @@ from django.urls import reverse
 
 from core.models import (
     AgendaItem,
+    Authority,
+    Body,
     Case,
     CaseDocument,
     Decision,
     Document,
+    DocumentAssociation,
     DocumentVersion,
+    Meeting,
 )
 from ingestion import pipeline
 
@@ -29,7 +33,7 @@ def _seed_markdown(document, version, text):
     version.save(update_fields=["processing_status", "markdown"])
 
 
-def _make_document(title, doc_type):
+def _make_document(title, doc_type, meeting=None):
     URL_COUNTER["n"] += 1
     document = Document.objects.create(
         title=title,
@@ -43,6 +47,7 @@ def _make_document(title, doc_type):
     )
     document.current_version = version
     document.save(update_fields=["current_version"])
+    DocumentAssociation.objects.create(document=document, meeting=meeting or Meeting.objects.get())
     return document, version
 
 
@@ -124,7 +129,7 @@ def test_case_page_shows_documents_decisions_and_votes(client, source_tree, stor
     pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
     pipeline.build_cases()
 
-    res = client.get(reverse("website:case", args=["KSN-2026-00999"]))
+    res = client.get(reverse("website:case", args=["uppsala-kommun", "KSN-2026-00999"]))
     assert res.status_code == 200
     content = res.content.decode()
     assert "KSN-2026-00999" in content
@@ -134,9 +139,9 @@ def test_case_page_shows_documents_decisions_and_votes(client, source_tree, stor
     assert reverse("website:document-detail", args=[document.pk]) in content
 
     # dnr normalization: lowercase with odd spacing resolves to the same case
-    res = client.get(reverse("website:case", args=[" ksn-2026-00999 "]))
+    res = client.get(reverse("website:case", args=["uppsala-kommun", " ksn-2026-00999 "]))
     assert res.status_code == 200
-    res = client.get(reverse("website:case", args=["KSN-0000-00000"]))
+    res = client.get(reverse("website:case", args=["uppsala-kommun", "KSN-0000-00000"]))
     assert res.status_code == 404
 
 
@@ -162,13 +167,43 @@ def test_case_links_on_agenda_item_document_and_feed_pages(client, source_tree, 
     res = client.get(reverse("website:agenda-item", args=[item.pk]))
     content = res.content.decode()
     assert "Ärendet:" in content
-    assert reverse("website:case", args=[case.dnr]) in content
+    assert case.get_absolute_url() in content
 
     res = client.get(reverse("website:document-detail", args=[report.pk]))
     content = res.content.decode()
     assert "Ärende:" in content
-    assert reverse("website:case", args=[case.dnr]) in content
+    assert case.get_absolute_url() in content
 
     res = client.get(reverse("website:decisions"))
     content = res.content.decode()
-    assert reverse("website:case", args=[case.dnr]) in content
+    assert case.get_absolute_url() in content
+
+
+def test_same_dnr_in_two_municipalities_is_two_cases(client, source_tree, stored_version):
+    document, version = stored_version
+    document.doc_type = "protokoll"
+    document.save(update_fields=["doc_type"])
+    _seed_markdown(document, version, _PROTOCOL_TEXT)
+    other = Authority.objects.create(slug="annan-kommun", name="Annan kommun", kind="municipality")
+    body = Body.objects.create(authority=other, slug="kommunfullmaktige", name="Kommunfullmäktige")
+    meeting = Meeting.objects.create(body=body, date="2026-02-02", title="Möte", source_url="https://example.se/1")
+    motion, motion_version = _make_document("4. Motion om cykelbanor", "motion", meeting)
+    _seed_markdown(motion, motion_version, "Motion KSN-2026-00999 om cykelbanor.")
+    pipeline.extract_decisions(run=pipeline.begin_run("test"), version_ids=[version.id])
+
+    for _ in range(2):  # rebuilding keeps both
+        assert pipeline.build_cases()["cases"] == 2
+    ours = Case.objects.get(authority__slug="uppsala-kommun", dnr="KSN-2026-00999")
+    theirs = Case.objects.get(authority=other, dnr="KSN-2026-00999")
+    assert "Saturnus" in ours.title and "cykelbanor" in theirs.title
+    assert not ours.case_documents.exists()
+    page = client.get(theirs.get_absolute_url()).content.decode()
+    assert "cykelbanor" in page and "Saturnus" not in page
+    feed = client.get(reverse("website:decisions")).content.decode()
+    assert ours.get_absolute_url() in feed and theirs.get_absolute_url() not in feed
+
+
+def test_case_urls_accept_slashes_in_dnr(client, source_tree):
+    authority, _, _ = source_tree
+    case = Case.objects.create(authority=authority, dnr="KS2025/123", title="Ett ärende")
+    assert client.get(case.get_absolute_url()).status_code == 200

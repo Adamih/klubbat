@@ -3,7 +3,7 @@
 {% block content %}
 <h1>{{ case.title|default:case.dnr }}</h1>
 <p class="meta">
-    {{ case.get_kind_display }} · dnr <code>{{ case.dnr }}</code>
+    {{ case.get_kind_display }} · {{ case.authority.name }} · dnr <code>{{ case.dnr }}</code>
 </p>
 <p class="meta">Ärendet samlar dokumenten, besluten och röstningarna som hör till samma diarienummer.</p>
 

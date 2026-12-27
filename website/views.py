@@ -567,7 +567,7 @@ def decisions_view(request):
     if year:
         decisions = decisions.filter(meeting_date__year=year)
 
-    cases = _cases_by_dnr(decision.printed_dnr for decision in decisions)
+    cases = _cases_by_decision(decisions)
     rows = []
     for decision in decisions:
         document = decision.document_version.document
@@ -579,7 +579,7 @@ def decisions_view(request):
                 "meeting": association.meeting if association else None,
                 "subject": decision.printed_agenda_title,
                 "votes": decision.votes.all(),
-                "case": cases.get(normalize_dnr(decision.printed_dnr)),
+                "case": cases.get(decision.pk),
             }
         )
 
@@ -597,24 +597,43 @@ def decisions_view(request):
     )
 
 
-def _cases_by_dnr(dnrs):
-    """Map normalized dnr -> Case for the given raw dnr strings."""
-    wanted = {normalize_dnr(dnr) for dnr in dnrs if dnr}
-    if not wanted:
-        return {}
-    return {normalize_dnr(case.dnr): case for case in Case.objects.filter(dnr__in=wanted)}
+def _cases_by_decision(decisions):
+    """Map decision id -> Case, by the printed dnr within the decision's authority."""
+    decisions = [decision for decision in decisions if decision.printed_dnr]
+    authority_by_document = dict(
+        DocumentAssociation.objects.filter(
+            document__in={decision.document_version.document_id for decision in decisions}
+        ).values_list("document_id", "meeting__body__authority_id")
+    )
+    cases = {
+        (case.authority_id, case.dnr): case
+        for case in Case.objects.filter(
+            dnr__in={normalize_dnr(decision.printed_dnr) for decision in decisions}
+        ).select_related("authority")
+    }
+    return {
+        decision.pk: cases.get(
+            (
+                authority_by_document.get(decision.document_version.document_id),
+                normalize_dnr(decision.printed_dnr),
+            )
+        )
+        for decision in decisions
+    }
 
 
 def _doc_type_label(doc):
     return _TYPE_LABELS.get(doc.doc_type, doc.doc_type)
 
 
-def case_view(request, dnr):
+def case_view(request, authority, dnr):
     """One initiative end-to-end: its documents, decisions, and votes by dnr."""
     dnr = normalize_dnr(dnr)
-    case = get_object_or_404(Case, dnr=dnr)
+    case = get_object_or_404(Case.objects.select_related("authority"), authority__slug=authority, dnr=dnr)
     current_protocol_ids = list(
-        Document.objects.filter(doc_type="protokoll")
+        Document.objects.filter(
+            doc_type="protokoll", associations__meeting__body__authority=case.authority
+        )
         .exclude(current_version=None)
         .values_list("current_version_id", flat=True)
     )
@@ -714,12 +733,12 @@ def agenda_item_view(request, pk):
         }
         for association in documents
     ]
-    cases = _cases_by_dnr(decision.printed_dnr for decision in decisions)
+    cases = _cases_by_decision(decisions)
     decision_rows = [
         {
             "decision": decision,
             "document": decision.document_version.document,
-            "case": cases.get(normalize_dnr(decision.printed_dnr)),
+            "case": cases.get(decision.pk),
         }
         for decision in decisions
     ]
@@ -853,7 +872,7 @@ def document_detail_view(request, pk):
         "meeting", "meeting__body", "meeting__body__authority", "agenda_item"
     )
     cases = list(
-        Case.objects.filter(case_documents__document=document).order_by("dnr")
+        Case.objects.filter(case_documents__document=document).select_related("authority").order_by("dnr")
     )
     votes = []
     if has_text:

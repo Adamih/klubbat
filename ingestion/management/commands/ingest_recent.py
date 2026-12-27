@@ -4,7 +4,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from ingestion import pipeline
-from .discover_meetings import _adapter, _summary
+from .discover_meetings import _adapters, _add_source_argument, _summary
 
 
 class Command(BaseCommand):
@@ -15,19 +15,20 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--days", type=int, default=settings.RECENT_WINDOW_DAYS)
-        parser.add_argument("--adapter", type=str, default="kommunfullmaktige")
+        _add_source_argument(parser)
 
     def handle(self, *args, **options):
         end = datetime.date.today()
         start = end - datetime.timedelta(days=options["days"])
-        adapter_cls = _adapter(options["adapter"])
+        adapters = _adapters(options["source"])
 
         with pipeline.ingestion_lock() as acquired:
             if not acquired:
                 raise CommandError("Another ingestion run is active (data/ingestion.lock).")
-            run = pipeline.begin_run(f"recent {start}..{end} refresh")
+            run = pipeline.begin_run(f"{options['source'] or 'all'} recent {start}..{end} refresh")
             try:
-                pipeline.run_discovery(adapter_cls, start, end, download=True, refresh=True, run=run)
+                for adapter_cls in adapters:
+                    pipeline.run_discovery(adapter_cls, start, end, download=True, refresh=True, run=run)
                 pipeline.process_versions(run=run)
                 pipeline.extract_votes(run=run)
                 pipeline.extract_decisions(run=run)

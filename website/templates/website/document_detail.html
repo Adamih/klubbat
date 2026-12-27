@@ -23,7 +23,7 @@
 <h2>Kopplingar</h2>
 <ul class="associations">
     {% for c in cases %}
-    <li>Ärende: <a href="{% url 'website:case' c.dnr %}">{{ c.title|default:c.dnr }}</a> <span class="meta">dnr {{ c.dnr }} · {{ c.get_kind_display }}</span></li>
+    <li>Ärende: <a href="{{ c.get_absolute_url }}">{{ c.title|default:c.dnr }}</a> <span class="meta">dnr {{ c.dnr }} · {{ c.get_kind_display }}</span></li>
     {% endfor %}
     {% for a in associations %}
     <li>

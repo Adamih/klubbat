@@ -243,7 +243,7 @@ class CaseDocumentInline(admin.TabularInline):
 
 @admin.register(Case)
 class CaseAdmin(admin.ModelAdmin):
-    list_display = ("dnr", "title", "kind", "created_display")
+    list_display = ("dnr", "authority", "title", "kind", "created_display")
     list_filter = ("kind",)
     search_fields = ("dnr", "title")
     inlines = [CaseDocumentInline]

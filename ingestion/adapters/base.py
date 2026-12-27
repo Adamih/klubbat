@@ -47,6 +47,11 @@ class SourceAdapter(abc.ABC):
     def __init__(self, fetcher):
         self.fetcher = fetcher
 
+    @classmethod
+    def source_key(cls) -> str:
+        """The source's name on the command line: authority/body."""
+        return f"{cls.authority['slug']}/{cls.slug}"
+
     @abc.abstractmethod
     def discover_meeting_urls(self, start: datetime.date, end: datetime.date) -> list[str]:
         """Return meeting page URLs whose meeting date falls in [start, end]."""

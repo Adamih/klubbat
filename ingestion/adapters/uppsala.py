@@ -231,10 +231,3 @@ class UppsalaAdapter(SourceAdapter):
             agenda_items=agenda_items,
             documents=documents,
         )
-
-
-def get_adapter_class(slug: str):
-    adapters = {cls.slug: cls for cls in (UppsalaAdapter,)}
-    if slug not in adapters:
-        raise ValueError(f"Unknown source adapter: {slug!r}. Available: {sorted(adapters)}")
-    return adapters[slug]

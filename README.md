@@ -44,6 +44,11 @@ i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 | `rebuild_search_index` | Bygg om FTS5-index från versionernas markdown. |
 | `backup_database [--originals] [--no-derived]` | SQLite-onlinebackup (WAL-säkert) till `backups/`, inklusive `data/derived/` (IR-cachen: markdown + per-sidig text). |
 
+`discover_meetings`, `backfill` och `ingest_recent` gäller alla konfigurerade
+källor. Begränsa med `--source uppsala-kommun` (en kommun) eller
+`--source uppsala-kommun/kommunfullmaktige` (ett organ). Nya källor läggs till
+som adaptrar i `ingestion/adapters/__init__.py`.
+
 Alla ingestionkommandon tar ett lås (`data/ingestion.lock`); överlappande
 körningar avvisas, och en låst process med död PID bryts automatiskt.
 
@@ -148,6 +153,8 @@ Completions-API (t.ex. OpenRouter: bas-URL `https://openrouter.ai/api/v1`).
   (men finns på dokumentsidan).
 - Dokumentets logiska identitet är dess första käll-URL. En försvunnen länk
   raderar aldrig insamlat material.
+- Ett ärende identifieras av kommun + diarienummer; samma nummer kan finnas i
+  flera kommuner.
 - Ärendenummer, protokollparagrafnummer och diarienummer är separata fält.
   Okänd metadata förblir okänd — inget härleds.
 - Protokollets paragrafnummer löper över hela året, medan ärendenumren börjar om

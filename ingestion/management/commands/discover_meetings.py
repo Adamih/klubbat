@@ -4,7 +4,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.conf import settings
 
 from ingestion import pipeline
-from ingestion.adapters.uppsala import UppsalaAdapter
+from ingestion.adapters import select_adapters
 
 
 class Command(BaseCommand):
@@ -24,7 +24,7 @@ class Command(BaseCommand):
             help="Re-download documents whose bytes were already fetched, to detect corrections.",
         )
         parser.add_argument("--limit-meetings", type=int, default=None)
-        parser.add_argument("--adapter", type=str, default="kommunfullmaktige")
+        _add_source_argument(parser)
 
     def handle(self, *args, **options):
         today = datetime.date.today()
@@ -35,22 +35,23 @@ class Command(BaseCommand):
         else:
             start = datetime.date(today.year, 1, 1)
             end = today
-        adapter_cls = _adapter(options["adapter"])
+        adapters = _adapters(options["source"])
 
         with pipeline.ingestion_lock() as acquired:
             if not acquired:
                 raise CommandError("Another ingestion run is active (data/ingestion.lock).")
-            run = pipeline.begin_run(f"{adapter_cls.slug} discover {start}..{end}{' refresh' if options['refresh'] else ''}")
+            run = pipeline.begin_run(f"{options['source'] or 'all'} discover {start}..{end}{' refresh' if options['refresh'] else ''}")
             try:
-                pipeline.run_discovery(
-                    adapter_cls,
-                    start,
-                    end,
-                    download=not options["no_download"],
-                    refresh=options["refresh"],
-                    run=run,
-                    limit_meetings=options["limit_meetings"],
-                )
+                for adapter_cls in adapters:
+                    pipeline.run_discovery(
+                        adapter_cls,
+                        start,
+                        end,
+                        download=not options["no_download"],
+                        refresh=options["refresh"],
+                        run=run,
+                        limit_meetings=options["limit_meetings"],
+                    )
             except Exception as exc:
                 pipeline.finish_run(run, ok=False, error_summary=f"{type(exc).__name__}: {exc}")
                 raise CommandError(f"Ingestion failed: {exc}")
@@ -64,10 +65,21 @@ def _parse_date(value: str) -> datetime.date:
     except ValueError as exc:
         raise CommandError(f"Invalid date {value!r}: {exc}")
 
-def _adapter(slug: str):
-    from ingestion.adapters.uppsala import get_adapter_class
 
-    return get_adapter_class(slug)
+def _add_source_argument(parser):
+    parser.add_argument(
+        "--source",
+        type=str,
+        default=None,
+        help="Authority or authority/body, e.g. uppsala-kommun/kommunfullmaktige (default: all sources).",
+    )
+
+
+def _adapters(source: str | None):
+    try:
+        return select_adapters(source)
+    except ValueError as exc:
+        raise CommandError(str(exc))
 
 
 def _summary(run) -> str:

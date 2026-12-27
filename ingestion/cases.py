@@ -7,7 +7,8 @@ documents to cases, and pairs initiative documents that never print a dnr
 (interpellations/frågor) with the agenda item of their answer via titles
 ("Interpellation om X" vs "Svar på interpellation om X"). Decisions and votes
 reach the case through the same dnr / agenda items at view time. Re-running
-rebuilds the document links; cases themselves are keyed on the dnr.
+rebuilds the document links; cases themselves are keyed on authority and dnr,
+and each authority is built on its own.
 """
 
 from __future__ import annotations
@@ -69,14 +70,26 @@ def _document_texts(docs) -> dict[int, str]:
 
 
 def build_cases() -> dict:
-    """(Re)build Case/CaseDocument rows from dnr mentions and title pairing."""
+    """(Re)build Case/CaseDocument rows for every authority."""
+    from core.models import Authority
+
+    stats = {"cases": 0, "links": 0, "paired": 0}
+    for authority in Authority.objects.all():
+        for key, count in _build_authority_cases(authority).items():
+            stats[key] += count
+    return stats
+
+
+def _build_authority_cases(authority) -> dict:
+    """Build one authority's cases from dnr mentions and title pairing."""
     from core.models import Case, CaseDocument, Decision, Document
     from django.db import transaction
 
     docs = list(
         Document.objects.exclude(current_version=None)
-        .filter(doc_type__in=CASE_DOC_TYPES)
+        .filter(doc_type__in=CASE_DOC_TYPES, associations__meeting__body__authority=authority)
         .select_related("current_version")
+        .distinct()
     )
     texts = _document_texts(docs)
     dnrs_by_doc: dict[int, set[str]] = {
@@ -86,7 +99,9 @@ def build_cases() -> dict:
     # Decisions of current protocol versions: dnrs per printed agenda-item
     # title, for pairing initiative documents that lack their own dnr.
     current_protocol_ids = list(
-        Document.objects.filter(doc_type="protokoll")
+        Document.objects.filter(
+            doc_type="protokoll", associations__meeting__body__authority=authority
+        )
         .exclude(current_version=None)
         .values_list("current_version_id", flat=True)
     )
@@ -125,11 +140,11 @@ def build_cases() -> dict:
 
     all_dnrs = {dnr for dnrs in dnrs_by_doc.values() for dnr in dnrs} | set(dnr_decisions)
     with transaction.atomic():
-        CaseDocument.objects.all().delete()
-        cases_by_dnr = {case.dnr: case for case in Case.objects.all()}
+        CaseDocument.objects.filter(case__authority=authority).delete()
+        cases_by_dnr = {case.dnr: case for case in Case.objects.filter(authority=authority)}
         for dnr in all_dnrs:
             if dnr not in cases_by_dnr:
-                cases_by_dnr[dnr] = Case.objects.create(dnr=dnr)
+                cases_by_dnr[dnr] = Case.objects.create(authority=authority, dnr=dnr)
 
         docs_by_dnr: dict[str, list] = defaultdict(list)
         for doc in docs:
@@ -164,10 +179,10 @@ def build_cases() -> dict:
             )
         CaseDocument.objects.bulk_create(links, ignore_conflicts=True)
         # Cases whose dnr no longer appears anywhere are dropped.
-        Case.objects.exclude(dnr__in=all_dnrs).delete()
+        Case.objects.filter(authority=authority).exclude(dnr__in=all_dnrs).delete()
 
     return {
-        "cases": Case.objects.count(),
+        "cases": len(all_dnrs),
         "links": len(links),
         "paired": paired,
     }

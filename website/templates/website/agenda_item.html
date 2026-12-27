@@ -21,7 +21,7 @@
     </p>
     {% if row.decision.printed_dnr %}<p class="meta">dnr {{ row.decision.printed_dnr }}</p>{% endif %}
     {% if row.case %}
-    <p class="meta">Ärendet: <a href="{% url 'website:case' row.case.dnr %}">{{ row.case.title|default:row.case.dnr }}</a></p>
+    <p class="meta">Ärendet: <a href="{{ row.case.get_absolute_url }}">{{ row.case.title|default:row.case.dnr }}</a></p>
     {% endif %}
     {% if row.document %}
     <p class="meta"><a href="{% url 'website:document-detail' row.document.pk %}">{{ row.document.title|truncatechars:80 }}</a>
