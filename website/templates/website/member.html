@@ -1,9 +1,10 @@
 {% extends "website/base.html" %}
-{% block title %}{{ name }} — röstningar{% endblock %}
+{% block title %}{{ name }}, {{ authority.name }} — röstningar{% endblock %}
 {% block content %}
 <h1>{{ name }}</h1>
 <p class="meta">
-    {% if primary_party %}<a href="{% url 'website:party' primary_party %}"><span class="party {{ parties.0.css }}">{{ parties.0.code }}</span> {{ parties.0.label }}</a>{% endif %}
+    {{ authority.name }}{% if primary_party %} ·{% endif %}
+    {% if primary_party %}<a href="{% url 'website:party' authority.slug primary_party %}"><span class="party {{ parties.0.css }}">{{ parties.0.code }}</span> {{ parties.0.label }}</a>{% endif %}
     · {{ rows|length }} röstningar
     {% for s in stance_counts %}{% if s.count %} · {{ s.count }} {{ s.label|lower }}{% endif %}{% endfor %}
     {% if alignment_pct is not None %} · på vinnande sida i {{ alignment_pct }} % ({{ decided_count }} avgjorda){% endif %}

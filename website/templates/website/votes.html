@@ -10,6 +10,14 @@
 <form method="get" action="{% url 'website:votes' %}">
     <fieldset class="filters">
         <legend>Filter</legend>
+        <label>Kommun
+            <select name="kommun">
+                <option value="">Alla</option>
+                {% for authority in authority_options %}
+                <option value="{{ authority.slug }}" {% if selected.kommun == authority %}selected{% endif %}>{{ authority.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
         <label>Parti
             <select name="parti">
                 <option value="">Alla</option>
@@ -43,7 +51,7 @@
     {% for item in votes %}
     <li class="vote-row">
         <p class="meta">
-            {% if item.meeting %}<a href="{% url 'website:meeting-detail' item.meeting.pk %}">{{ item.meeting.date|date:"Y-m-d" }}</a> · {% endif %}{{ item.document.title }}
+            {% if item.meeting %}<a href="{% url 'website:meeting-detail' item.meeting.pk %}">{{ item.meeting.date|date:"Y-m-d" }}</a> · {{ item.meeting.body.authority.name }} · {% endif %}{{ item.document.title }}
         </p>
         <a class="doc-link" href="{% url 'website:document-detail' item.document.pk %}#vote-{{ item.vote.pk }}">{% if item.vote.printed_agenda_number is not None %}§{{ item.vote.printed_agenda_number }} · {% endif %}{{ item.subject|default:item.document.title }}</a>
         <span class="vote-tally">{{ item.tally_text|default:"röstlängd saknas" }}</span>

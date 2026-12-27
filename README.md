@@ -1,8 +1,9 @@
 # Klubbat — MVP
 
 Sökbart index över svenska kommunfullmäktige-protokoll, motioner och bilagor.
-MVP-omfattning: **Uppsala kommunfullmäktige**, backfill år **2025** + löpande
-upptäckt av nya dokument. All data är allmänna handlingar från uppsala.se.
+Källor: **Uppsala kommunfullmäktige** (uppsala.se) och **Stockholms
+kommunfullmäktige** (meetingspublic.stockholm.se), med löpande upptäckt av nya
+dokument. All data är allmänna handlingar.
 
 ## Kom igång (Linux)
 
@@ -45,7 +46,7 @@ i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 | `backup_database [--originals] [--no-derived]` | SQLite-onlinebackup (WAL-säkert) till `backups/`, inklusive `data/derived/` (IR-cachen: markdown + per-sidig text). |
 
 `discover_meetings`, `backfill` och `ingest_recent` gäller alla konfigurerade
-källor. Begränsa med `--source uppsala-kommun` (en kommun) eller
+källor. Begränsa med `--source stockholms-stad` (en kommun) eller
 `--source uppsala-kommun/kommunfullmaktige` (ett organ). Nya källor läggs till
 som adaptrar i `ingestion/adapters/__init__.py`.
 
@@ -93,11 +94,11 @@ dyra att återskapa) kopieras som standard till `backups/derived-<tidsstämpel>/
 | Del | Plats |
 |---|---|
 | Datamodell (authoritativ) | `core/models.py` — Authority, Body, Meeting, AgendaItem, Document, DocumentAssociation, DocumentVersion (med IR-markdown), Vote, Decision, Case, IngestionRun |
-| Källadapter (Uppsala) | `ingestion/adapters/uppsala.py` — selectors/URL-regler endast här |
+| Källadaptrar | `ingestion/adapters/uppsala.py`, `ingestion/adapters/stockholm.py` — selectors/URL-regler endast här |
 | Fetch/HTTP | `ingestion/fetch.py` — timeouts, begränsade retries, PDF-validering |
 | IR-extraktion | `ingestion/ir.py` — xberg renderar PDF till strukturerad markdown (rubrikträd, tabeller, sidtext), OCR via tesseract (swe), sidecar-JSON i `data/derived/` |
 | Pipeline | `ingestion/pipeline.py` — orkestrering, korta transaktioner, locking, versionering |
-| Parsning (stage C) | `ingestion/votes.py` + `ingestion/decisions.py` — grammatik över plattad markdown; `ingestion/agenda_links.py` — kopplar beslut och röstningar till mötets ärendepunkter via titlar; `ingestion/cases.py` — ärendestygning via diarienummer |
+| Parsning (stage C) | `ingestion/protocols.py` väljer parser per kommun: `ingestion/votes.py` + `ingestion/decisions.py` (Uppsala, grammatik över plattad markdown) eller `ingestion/stockholm.py` (rubrikstyrd); `ingestion/agenda_links.py` — kopplar beslut och röstningar till mötets ärendepunkter via titlar; `ingestion/cases.py` — ärendestygning via diarienummer |
 | Sök | `search/` — FTS5 per dokumentversion (unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `search/forms.py`, sidreferens per träff, escapade snippet-markeringar |
 | Webb | `website/` — serverrenderade mallar + HTMX; Sök, Möten, Mötesdetalj, Dokumentdetalj (markdown), Versioner, Status |
 | AI (BYO-modell) | `static/js/ai.js` + Inställningar-sidan — sammanfattning direkt från webbläsaren |
@@ -163,8 +164,9 @@ Completions-API (t.ex. OpenRouter: bas-URL `https://openrouter.ai/api/v1`).
 
 ### Kända begränsningar (MVP)
 
-- Bara Uppsala kommunfullmäktige; regioner/andra kommuner ej påbörjade.
-- Äldre arkiv (2003–2010, aldrehandlingar.uppsala.se) ingår inte.
+- Bara kommunfullmäktige i Uppsala och Stockholm; regioner och andra kommuner
+  ej påbörjade.
+- Uppsalas äldre arkiv (2003–2010, aldrehandlingar.uppsala.se) ingår inte.
 - Sökningen hittar böjningsformer (`detaljplan` → `detaljplanen`,
   `detaljplaner`) men inte sammansättningar; använd `detaljplan*` för dem.
   Citerade fraser matchas exakt. Mätning: `docs/search_evaluation.md`.

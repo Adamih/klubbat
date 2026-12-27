@@ -5,7 +5,9 @@ protocol's decision heading, so it identifies the case across the whole chain.
 This pass scans current document versions for dnr mentions, links the
 documents to cases, and pairs initiative documents that never print a dnr
 (interpellations/frågor) with the agenda item of their answer via titles
-("Interpellation om X" vs "Svar på interpellation om X"). Decisions and votes
+("Interpellation om X" vs "Svar på interpellation om X"). Remaining documents
+without a dnr take the one of the agenda item they are attached to: the item's
+decision prints it, or the committee's report does. Decisions and votes
 reach the case through the same dnr / agenda items at view time. Re-running
 rebuilds the document links; cases themselves are keyed on authority and dnr,
 and each authority is built on its own.
@@ -17,7 +19,7 @@ import logging
 import re
 from collections import defaultdict
 
-from core.dnrs import DNR_RE, clean_title, normalize_dnr
+from core.dnrs import clean_title, dnr_pattern, normalize_dnr
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +82,32 @@ def build_cases() -> dict:
     return stats
 
 
+def _dnr_by_agenda_item(docs, texts: dict[int, str], pattern: re.Pattern[str], decision_rows) -> dict[int, str]:
+    """Agenda item id -> the dnr of its case, when there is no doubt."""
+    from core.models import DocumentAssociation
+
+    decided: dict[int, set[str]] = defaultdict(set)
+    for row in decision_rows:
+        if row["agenda_item_id"]:
+            decided[row["agenda_item_id"]].add(normalize_dnr(row["printed_dnr"]))
+    # A report prints its own dnr first and may refer to other cases further on.
+    reported: dict[int, set[str]] = defaultdict(set)
+    own_dnrs = {
+        doc.pk: normalize_dnr(match.group())
+        for doc in docs
+        if doc.doc_type == "arende" and (match := pattern.search(texts[doc.pk]))
+    }
+    for document_id, item_id in DocumentAssociation.objects.filter(
+        document_id__in=own_dnrs, agenda_item__isnull=False
+    ).values_list("document_id", "agenda_item_id"):
+        reported[item_id].add(own_dnrs[document_id])
+    return {
+        item_id: next(iter(dnrs))
+        for item_id, dnrs in (reported | decided).items()
+        if len(dnrs) == 1
+    }
+
+
 def _build_authority_cases(authority) -> dict:
     """Build one authority's cases from dnr mentions and title pairing."""
     from core.models import Case, CaseDocument, Decision, Document
@@ -89,11 +117,13 @@ def _build_authority_cases(authority) -> dict:
         Document.objects.exclude(current_version=None)
         .filter(doc_type__in=CASE_DOC_TYPES, associations__meeting__body__authority=authority)
         .select_related("current_version")
+        .prefetch_related("associations")
         .distinct()
     )
     texts = _document_texts(docs)
+    pattern = dnr_pattern(authority.slug)
     dnrs_by_doc: dict[int, set[str]] = {
-        doc.pk: {normalize_dnr(m) for m in DNR_RE.findall(texts[doc.pk])} for doc in docs
+        doc.pk: {normalize_dnr(m) for m in pattern.findall(texts[doc.pk])} for doc in docs
     }
 
     # Decisions of current protocol versions: dnrs per printed agenda-item
@@ -108,7 +138,7 @@ def _build_authority_cases(authority) -> dict:
     decision_rows = list(
         Decision.objects.filter(document_version_id__in=current_protocol_ids)
         .exclude(printed_dnr="")
-        .values("pk", "printed_dnr", "printed_agenda_title")
+        .values("pk", "printed_dnr", "printed_agenda_title", "agenda_item_id")
     )
     dnr_decisions: dict[str, list[dict]] = defaultdict(list)
     dnr_by_item_title: dict[str, list[str]] = defaultdict(list)
@@ -137,6 +167,12 @@ def _build_authority_cases(authority) -> dict:
         if candidates:
             dnrs_by_doc[doc.pk] = {candidates[0]}
             paired += 1
+
+    dnr_by_item = _dnr_by_agenda_item(docs, texts, pattern, decision_rows)
+    for doc in docs:
+        if not dnrs_by_doc[doc.pk]:
+            items = {association.agenda_item_id for association in doc.associations.all()}
+            dnrs_by_doc[doc.pk] = {dnr_by_item[item] for item in items if item in dnr_by_item}
 
     all_dnrs = {dnr for dnrs in dnrs_by_doc.values() for dnr in dnrs} | set(dnr_decisions)
     with transaction.atomic():

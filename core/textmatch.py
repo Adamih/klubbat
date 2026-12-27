@@ -23,7 +23,10 @@ def normalize_for_match(text: str) -> str:
 
 
 def find_heading_page(version_id: int, number: int | None, title: str) -> int | None:
-    """The page where the "§ N <title>" heading is printed, or None."""
+    """The page where the "§ N <title>" heading is printed, or None.
+
+    The last match counts: a table of contents prints the same line first.
+    """
     from core.models import DocumentPage
 
     start = normalize_for_match(title)[:HEADING_TITLE_CHARS]
@@ -31,7 +34,7 @@ def find_heading_page(version_id: int, number: int | None, title: str) -> int | 
         return None
     heading = re.compile(rf"§\s*{number}\s+{re.escape(start)}")
     pages = DocumentPage.objects.filter(document_version_id=version_id, text__contains="§")
-    for page in pages.order_by("number"):
+    for page in pages.order_by("-number"):
         if heading.search(normalize_for_match(page.text)):
             return page.number
     return None

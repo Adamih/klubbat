@@ -27,6 +27,8 @@ class DocumentRef:
     source_context: str  # e.g. "meeting page: arenden"
     agenda_number: int | None = None
     revision_label: str | None = None
+    # Identifies a file the source publishes again under a new URL.
+    content_key: str = ""
 
 
 @dataclass
@@ -43,6 +45,7 @@ class SourceAdapter(abc.ABC):
     slug: str  # body slug, e.g. "kommunfullmaktige"
     body_name: str
     authority: dict  # {"slug": ..., "name": ..., "kind": ...}
+    seat_count: int | None = None  # number of elected members
 
     def __init__(self, fetcher):
         self.fetcher = fetcher

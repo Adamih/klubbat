@@ -1,8 +1,9 @@
 {% extends "website/base.html" %}
-{% block title %}{{ label }} — röststatistik{% endblock %}
+{% block title %}{{ label }} i {{ authority.name }} — röststatistik{% endblock %}
 {% block content %}
 <h1><span class="party {{ css }}">{{ code }}</span> {{ label }}</h1>
 <p class="meta">
+    {{ authority.name }} ·
     {{ vote_count }} omröstningar med partiets ledamöter
     {% for s in stance_counts %}{% if s.count %} · {{ s.count }} {{ s.label|lower }}{% endif %}{% endfor %}
     {% if unanimity_pct is not None %} · enighet i {{ unanimity_pct }} % av röstningarna{% endif %}
@@ -28,6 +29,6 @@
 
 <h2>Ledamöter</h2>
 <p class="vote-members">
-    {% for m in members %}<a href="{% url 'website:member' m.slug %}">{{ m.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+    {% for m in members %}<a href="{% url 'website:member' authority.slug m.slug %}">{{ m.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
 </p>
 {% endblock %}

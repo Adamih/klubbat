@@ -606,7 +606,7 @@ def parse_markdown(markdown: str) -> list[ParsedVote]:
     return [vote for _, vote in found]
 
 
-def store(version, parsed: list[ParsedVote]) -> tuple[int, int]:
+def store(version, parsed: list[ParsedVote], parser_version: str = VOTE_PARSER_VERSION) -> tuple[int, int]:
     """Replace the version's Vote/VoteRecord/VoteReservation rows. Call inside a transaction."""
     from core.models import Vote, VoteRecord, VoteReservation  # local import: parser stays import-light
     from core.textmatch import find_heading_page, find_page
@@ -645,7 +645,7 @@ def store(version, parsed: list[ParsedVote]) -> tuple[int, int]:
             tally_abstain=parsed_vote.tally_abstain,
             has_details=parsed_vote.has_details,
             records_match_tally=parsed_vote.records_match_tally,
-            parser_version=VOTE_PARSER_VERSION,
+            parser_version=parser_version,
         )
         votes_created += 1
         if parsed_vote.records:

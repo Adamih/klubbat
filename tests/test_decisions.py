@@ -251,13 +251,13 @@ def test_member_stats_alignment_and_deviations(client, stored_version):
     _seed_protocol(document, version, text)
     pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
 
-    res = client.get(reverse("website:member", args=["therez-almerfors"]))
+    res = client.get(reverse("website:member", args=["uppsala-kommun", "therez-almerfors"]))
     content = res.content.decode()
     # Therez (M) voted ja while her party's majority (2 of 3 M members) voted nej.
     assert "avvikelser från partilinjen" in content
     assert "på vinnande sida i" in content
 
-    res = client.get(reverse("website:member", args=["erik-pelling"]))
+    res = client.get(reverse("website:member", args=["uppsala-kommun", "erik-pelling"]))
     assert "avvikelser från partilinjen" not in res.content.decode()  # voted with the S line
 
 
@@ -271,14 +271,14 @@ def test_party_page_stats(client, stored_version):
     _seed_protocol(document, version, text)
     pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
 
-    res = client.get(reverse("website:party", args=["s"]))
+    res = client.get(reverse("website:party", args=["uppsala-kommun", "s"]))
     assert res.status_code == 200
     content = res.content.decode()
     assert "Socialdemokraterna" in content
     assert "3 ja" in content
     assert "enighet i 100 %" in content  # all three S members voted ja
     assert "på vinnande sida i 100 %" in content  # ja (3) beat nej (2)
-    assert reverse("website:member", args=["erik-pelling"]) in content
+    assert reverse("website:member", args=["uppsala-kommun", "erik-pelling"]) in content
 
-    res = client.get(reverse("website:party", args=["xx"]))
+    res = client.get(reverse("website:party", args=["uppsala-kommun", "xx"]))
     assert res.status_code == 404

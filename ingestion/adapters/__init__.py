@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from .base import SourceAdapter
+from .stockholm import StockholmAdapter
 from .uppsala import UppsalaAdapter
 
-ADAPTERS: tuple[type[SourceAdapter], ...] = (UppsalaAdapter,)
+ADAPTERS: tuple[type[SourceAdapter], ...] = (UppsalaAdapter, StockholmAdapter)
 
 
 def select_adapters(source: str | None = None) -> list[type[SourceAdapter]]:

@@ -29,13 +29,13 @@ title is already the heading).
         {% if item.parties %}
         <div class="party-positions">
             {% for p in item.parties %}
-            <span class="party-position"><a href="{% url 'website:party' p.code %}"><span class="party {{ p.css }}" title="{{ p.label }}">{{ p.code }}</span></a> {{ p.parts|join:" · " }}</span>
+            <span class="party-position"><a href="{% url 'website:party' item.authority.slug p.code %}"><span class="party {{ p.css }}" title="{{ p.label }}">{{ p.code }}</span></a> {{ p.parts|join:" · " }}</span>
             {% endfor %}
         </div>
         {% for group in item.stance_groups %}
         <p class="vote-members">
             <strong>{{ group.label }}</strong>
-            {% for r in group.records %}<a href="{% url 'website:member' r.slug %}">{{ r.name }}</a> ({{ r.party }}){% if not forloop.last %}, {% endif %}{% endfor %}
+            {% for r in group.records %}<a href="{% url 'website:member' item.authority.slug r.slug %}">{{ r.name }}</a> ({{ r.party }}){% if not forloop.last %}, {% endif %}{% endfor %}
         </p>
         {% endfor %}
         {% endif %}

@@ -16,7 +16,18 @@
         <td>{% if last_run %}Run {{ last_run.pk }} [{{ last_run.get_status_display }}] {{ last_run.started_at|date:"Y-m-d H:i" }} — {{ last_run.scope }}{% else %}ingen{% endif %}</td></tr>
 </table>
 
-<p class="notice">Möten 2003–2010 (aldrehandlingar.uppsala.se) ingår inte i denna MVP.</p>
+<table class="versions">
+    <tr><th>Kommun</th><th>Täckning</th><th>Möten</th></tr>
+    {% for authority in authorities %}
+    <tr>
+        <td>{{ authority.name }}</td>
+        <td>{% if authority.earliest %}{{ authority.earliest|date:"Y-m-d" }} – {{ authority.latest|date:"Y-m-d" }}{% else %}—{% endif %}</td>
+        <td>{{ authority.meeting_count }}</td>
+    </tr>
+    {% endfor %}
+</table>
+
+<p class="notice">Uppsalas möten 2003–2010 (aldrehandlingar.uppsala.se) ingår inte i denna MVP.</p>
 
 <h2>Senaste ingestionkörningar</h2>
 <table class="versions">

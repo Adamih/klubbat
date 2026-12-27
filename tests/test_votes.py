@@ -351,7 +351,7 @@ def test_document_detail_shows_votes_section(client, stored_version):
     assert 'title="Socialdemokraterna"' in content  # party chip with full name
     assert 'class="party-position"' in content
     assert "Erik Pelling" in content
-    assert reverse("website:member", args=["erik-pelling"]) in content  # name links to member page
+    assert reverse("website:member", args=["uppsala-kommun", "erik-pelling"]) in content  # name links to member page
     assert 'id="page-3"' in content  # per-page sections render
     assert "Visa i text (s. 3)" in content  # page reference restored
     assert "ai-vote-button" in content  # per-vote AI explainer
@@ -466,7 +466,7 @@ def test_member_page_shows_voting_history(client, stored_version):
     _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}")
     pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
 
-    res = client.get(reverse("website:member", args=["erik-pelling"]))
+    res = client.get(reverse("website:member", args=["uppsala-kommun", "erik-pelling"]))
     assert res.status_code == 200
     content = res.content.decode()
     assert "Erik Pelling" in content
@@ -474,7 +474,7 @@ def test_member_page_shows_voting_history(client, stored_version):
     assert reverse("website:document-detail", args=[document.pk]) in content
     assert "stance-badge" in content
 
-    res = client.get(reverse("website:member", args=["finns-inte"]))
+    res = client.get(reverse("website:member", args=["uppsala-kommun", "finns-inte"]))
     assert res.status_code == 404
 
 

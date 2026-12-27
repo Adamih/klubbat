@@ -110,7 +110,7 @@ def parse_markdown(markdown: str) -> list[ParsedDecision]:
     return parsed
 
 
-def store(version, parsed: list[ParsedDecision]) -> int:
+def store(version, parsed: list[ParsedDecision], parser_version: str = DECISION_PARSER_VERSION) -> int:
     """Replace the version's Decision rows. Call inside a transaction."""
     from core.models import Decision
     from core.textmatch import find_heading_page, find_page
@@ -136,6 +136,6 @@ def store(version, parsed: list[ParsedDecision]) -> int:
             decision_text=parsed_decision.decision_text,
             outcome=parsed_decision.outcome,
             page=page,
-            parser_version=DECISION_PARSER_VERSION,
+            parser_version=parser_version,
         )
     return len(parsed)

@@ -205,5 +205,5 @@ def test_same_dnr_in_two_municipalities_is_two_cases(client, source_tree, stored
 
 def test_case_urls_accept_slashes_in_dnr(client, source_tree):
     authority, _, _ = source_tree
-    case = Case.objects.create(authority=authority, dnr="KS2025/123", title="Ett ärende")
+    case = Case.objects.create(authority=authority, dnr="KS 2025/123", title="Ett ärende")
     assert client.get(case.get_absolute_url()).status_code == 200

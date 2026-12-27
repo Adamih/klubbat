@@ -23,12 +23,13 @@ import json
 import logging
 import os
 import shutil
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 from core.models import (
@@ -44,7 +45,7 @@ from core.models import (
     Vote,
 )
 
-from . import agenda_links, cases, decisions, ir, votes
+from . import agenda_links, cases, decisions, ir, protocols, votes
 from .adapters.base import SourceAdapter
 from .fetch import Fetcher, FetchError, looks_like_pdf
 from .locking import IngestionLock
@@ -93,7 +94,11 @@ def ensure_source(adapter_cls) -> Body:
     body, _ = Body.objects.get_or_create(
         authority=authority,
         slug=adapter_cls.slug,
-        defaults={"name": adapter_cls.body_name, "source_url": getattr(adapter_cls, "body_source_url", "")},
+        defaults={
+            "name": adapter_cls.body_name,
+            "source_url": getattr(adapter_cls, "body_source_url", ""),
+            "seat_count": adapter_cls.seat_count,
+        },
     )
     return body
 
@@ -109,6 +114,25 @@ def _resolve_item(items: list[AgendaItem], number: int | None) -> AgendaItem | N
             if item.agenda_number <= number <= item.agenda_number_end:
                 return item
     return None
+
+
+def _get_or_create_document(body: Body, ref) -> tuple[Document, bool]:
+    """The document behind a published link: by URL, else by content key."""
+    document = Document.objects.filter(primary_source_url=ref.url).first()
+    if document is None and ref.content_key:
+        document = (
+            Document.objects.filter(content_key=ref.content_key, associations__meeting__body=body)
+            .order_by("id")
+            .first()
+        )
+    if document is not None:
+        return document, False
+    return (
+        Document.objects.create(
+            primary_source_url=ref.url, title=ref.title, doc_type=ref.doc_type, content_key=ref.content_key
+        ),
+        True,
+    )
 
 
 def _persist_meeting(body: Body, snapshot, run: IngestionRun):
@@ -143,10 +167,7 @@ def _persist_meeting(body: Body, snapshot, run: IngestionRun):
 
         docs_by_url: dict[str, Document] = {}
         for ref in snapshot.documents:
-            document, doc_created = Document.objects.get_or_create(
-                primary_source_url=ref.url,
-                defaults={"title": ref.title, "doc_type": ref.doc_type},
-            )
+            document, doc_created = _get_or_create_document(body, ref)
             item = _resolve_item(items, ref.agenda_number)
             DocumentAssociation.objects.get_or_create(
                 document=document,
@@ -154,7 +175,9 @@ def _persist_meeting(body: Body, snapshot, run: IngestionRun):
                 agenda_item=item,
                 defaults={"source_context": ref.source_context},
             )
-            docs_by_url[ref.url] = document
+            # One link per document is enough to download it.
+            if document not in docs_by_url.values():
+                docs_by_url[ref.url] = document
             run.documents_seen += 1
             if doc_created:
                 run.documents_created += 1
@@ -392,6 +415,38 @@ def process_versions(
             )
 
 
+def _protocols_to_parse(
+    stamp_field: str,
+    current_stamp: Callable[[protocols.ProtocolParser], str],
+    *,
+    version_ids: list[int] | None,
+    document_id: int | None,
+    limit: int | None,
+    force: bool,
+) -> Iterator[tuple[DocumentVersion, protocols.ProtocolParser]]:
+    """Protocol versions not yet parsed by their municipality's current parser."""
+    queryset = DocumentVersion.objects.filter(
+        processing_status=DocumentVersion.Status.PROCESSED,
+        markdown__gt="",
+        document__doc_type=Document.DocType.PROTOCOL,
+    )
+    if version_ids:
+        queryset = queryset.filter(id__in=version_ids)
+    if document_id:
+        queryset = queryset.filter(document_id=document_id)
+    authority_slug = DocumentAssociation.objects.filter(document=OuterRef("document")).values(
+        "meeting__body__authority__slug"
+    )[:1]
+    rows = queryset.order_by("id").values_list("pk", stamp_field, Subquery(authority_slug))
+    selected = []
+    for pk, stamp, slug in rows:
+        parser = protocols.parser_for(slug)
+        if force or stamp != current_stamp(parser):
+            selected.append((pk, parser))
+    for pk, parser in selected[:limit or None]:
+        yield DocumentVersion.objects.get(pk=pk), parser
+
+
 def extract_votes(
     *,
     run: IngestionRun,
@@ -408,35 +463,25 @@ def extract_votes(
     votes of this meeting.
     """
     Vote.objects.exclude(document_version__document__doc_type=Document.DocType.PROTOCOL).delete()
-    queryset = DocumentVersion.objects.filter(
-        processing_status=DocumentVersion.Status.PROCESSED,
-        markdown__gt="",
-        document__doc_type=Document.DocType.PROTOCOL,
-    )
-    if not force:
-        queryset = queryset.filter(
-            Q(vote_parser_version__isnull=True) | ~Q(vote_parser_version=votes.VOTE_PARSER_VERSION)
-        )
-    if version_ids:
-        queryset = queryset.filter(id__in=version_ids)
-    if document_id:
-        queryset = queryset.filter(document_id=document_id)
-    queryset = queryset.order_by("id")
-    if limit:
-        queryset = queryset[:limit]
-
     stats = {"versions": 0, "votes": 0, "records": 0, "failures": 0}
-    for version in queryset:
+    for version, parser in _protocols_to_parse(
+        "vote_parser_version",
+        lambda parser: parser.vote_version,
+        version_ids=version_ids,
+        document_id=document_id,
+        limit=limit,
+        force=force,
+    ):
         try:
-            parsed = votes.parse_markdown(version.markdown)
+            parsed = parser.parse_votes(version.markdown)
         except Exception as exc:  # noqa: BLE001 - recorded per version, run continues
             log.error("Vote extraction failed for version %s: %s", version.pk, exc)
             run.failures += 1
             stats["failures"] += 1
             continue
         with transaction.atomic():
-            created_votes, created_records = votes.store(version, parsed)
-            version.vote_parser_version = votes.VOTE_PARSER_VERSION
+            created_votes, created_records = votes.store(version, parsed, parser.vote_version)
+            version.vote_parser_version = parser.vote_version
             version.save(update_fields=["vote_parser_version"])
         stats["versions"] += 1
         stats["votes"] += created_votes
@@ -461,35 +506,25 @@ def extract_decisions(
     Mirrors extract_votes: versions stamped with the current decision-parser
     version are skipped unless force=True; one failure never aborts the run.
     """
-    queryset = DocumentVersion.objects.filter(
-        processing_status=DocumentVersion.Status.PROCESSED,
-        markdown__gt="",
-        document__doc_type=Document.DocType.PROTOCOL,
-    )
-    if not force:
-        queryset = queryset.filter(
-            Q(decision_parser_version__isnull=True) | ~Q(decision_parser_version=decisions.DECISION_PARSER_VERSION)
-        )
-    if version_ids:
-        queryset = queryset.filter(id__in=version_ids)
-    if document_id:
-        queryset = queryset.filter(document_id=document_id)
-    queryset = queryset.order_by("id")
-    if limit:
-        queryset = queryset[:limit]
-
     stats = {"versions": 0, "decisions": 0, "failures": 0}
-    for version in queryset:
+    for version, parser in _protocols_to_parse(
+        "decision_parser_version",
+        lambda parser: parser.decision_version,
+        version_ids=version_ids,
+        document_id=document_id,
+        limit=limit,
+        force=force,
+    ):
         try:
-            parsed = decisions.parse_markdown(version.markdown)
+            parsed = parser.parse_decisions(version.markdown)
         except Exception as exc:  # noqa: BLE001 - recorded per version, run continues
             log.error("Decision extraction failed for version %s: %s", version.pk, exc)
             run.failures += 1
             stats["failures"] += 1
             continue
         with transaction.atomic():
-            created = decisions.store(version, parsed)
-            version.decision_parser_version = decisions.DECISION_PARSER_VERSION
+            created = decisions.store(version, parsed, parser.decision_version)
+            version.decision_parser_version = parser.decision_version
             version.save(update_fields=["decision_parser_version"])
         stats["versions"] += 1
         stats["decisions"] += created

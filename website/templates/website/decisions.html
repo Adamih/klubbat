@@ -11,6 +11,14 @@
 <form method="get" action="{% url 'website:decisions' %}">
     <fieldset class="filters">
         <legend>Filter</legend>
+        <label>Kommun
+            <select name="kommun">
+                <option value="">Alla</option>
+                {% for authority in authority_options %}
+                <option value="{{ authority.slug }}" {% if selected.kommun == authority %}selected{% endif %}>{{ authority.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
         <label>Typ
             <select name="typ">
                 <option value="">Alla</option>
@@ -36,7 +44,7 @@
     {% for row in rows %}
     <li class="decision-row">
         <p class="meta">
-            {% if row.meeting %}<a href="{% url 'website:meeting-detail' row.meeting.pk %}">{{ row.meeting.date|date:"Y-m-d" }}</a>{% endif %}
+            {% if row.meeting %}<a href="{% url 'website:meeting-detail' row.meeting.pk %}">{{ row.meeting.date|date:"Y-m-d" }}</a> · {{ row.meeting.body.authority.name }}{% endif %}
             {% if row.decision.printed_agenda_number %} · §{{ row.decision.printed_agenda_number }}{% endif %}
             {% if row.decision.printed_dnr %} · {% if row.case %}<a href="{{ row.case.get_absolute_url }}" title="{{ row.case.title|default:row.case.dnr }}">dnr {{ row.decision.printed_dnr }}</a>{% else %}dnr {{ row.decision.printed_dnr }}{% endif %}{% endif %}
         </p>

@@ -43,10 +43,29 @@ _STANCE_PART_LABELS = {"ja": "ja", "nej": "nej", "avstar": "avstår", "franvaran
 _markdown = mistune.create_markdown(plugins=["table", "strikethrough", "footnotes"])
 
 
+def _current_version_ids(authority=None):
+    """Current document versions, of one municipality or of all."""
+    documents = Document.objects.exclude(current_version=None)
+    if authority is not None:
+        documents = documents.filter(associations__meeting__body__authority=authority).distinct()
+    return list(documents.values_list("current_version_id", flat=True))
+
+
+def _authority_by_document(document_ids):
+    """Map document id -> the Authority whose meetings it belongs to."""
+    return {
+        association.document_id: association.meeting.body.authority
+        for association in DocumentAssociation.objects.filter(document_id__in=document_ids).select_related(
+            "meeting__body__authority"
+        )
+    }
+
+
 def _shape_votes(votes, seat_count=None):
     """Shape Vote rows for the template: subject, outcome summary, party
     positions, member lists, reservations, and data-quality warnings."""
     shaped = []
+    authorities = _authority_by_document({vote.document_version.document_id for vote in votes})
     for vote in votes:
         counts: dict[str, dict[str, int]] = {}
         members: dict[str, list] = {}
@@ -147,6 +166,7 @@ def _shape_votes(votes, seat_count=None):
         shaped.append(
             {
                 "vote": vote,
+                "authority": authorities.get(vote.document_version.document_id),
                 "agenda": {"number": agenda_number, "title": agenda_title} if agenda_title else None,
                 "subject": agenda_title,
                 "type": (
@@ -376,9 +396,8 @@ def meeting_detail_view(request, pk):
 
 def votes_view(request):
     """Chronological index of recorded votes in current document versions."""
-    current_ids = list(
-        Document.objects.exclude(current_version=None).values_list("current_version_id", flat=True)
-    )
+    authority = Authority.objects.filter(slug=request.GET.get("kommun", "").strip()).first()
+    current_ids = _current_version_ids(authority)
     base_votes = Vote.objects.filter(document_version_id__in=current_ids)
     party = request.GET.get("parti", "").strip().upper() or None
     vote_type = request.GET.get("typ", "").strip() or None
@@ -386,7 +405,7 @@ def votes_view(request):
 
     votes = (
         base_votes.select_related("document_version__document")
-        .prefetch_related("records", "reservations", "document_version__document__associations__meeting")
+        .prefetch_related("records", "reservations", "document_version__document__associations__meeting__body__authority")
         .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
         .order_by("-meeting_date", "document_version_id", "sequence")
     )
@@ -403,7 +422,7 @@ def votes_view(request):
     for row, vote in zip(shaped, votes):
         document = vote.document_version.document
         row["document"] = document
-        association = document.associations.first()
+        association = next(iter(document.associations.all()), None)
         row["meeting"] = association.meeting if association else None
 
     party_codes = (
@@ -425,30 +444,27 @@ def votes_view(request):
             "total_records": VoteRecord.objects.filter(vote__document_version_id__in=current_ids).count(),
             "party_options": party_options,
             "year_options": year_options,
+            "authority_options": Authority.objects.all(),
             "type_options": Vote.VoteType.choices,
-            "selected": {"parti": party, "typ": vote_type, "ar": year},
+            "selected": {"parti": party, "typ": vote_type, "ar": year, "kommun": authority},
         },
     )
 
 
-def member_view(request, slug):
-    """A member's voting history, matched by name across current versions.
+def member_view(request, authority, slug):
+    """A member's voting history in one municipality, matched by name.
 
     Protocols name members in plain text, so the match is by normalized name;
     same-named members cannot be told apart and name variants are grouped.
     """
-    variants = sorted(
-        {
-            name
-            for name in VoteRecord.objects.values_list("member_name", flat=True).distinct()
-            if slugify(name) == slug
-        }
+    authority = get_object_or_404(Authority, slug=authority)
+    current_ids = _current_version_ids(authority)
+    names = VoteRecord.objects.filter(vote__document_version_id__in=current_ids).values_list(
+        "member_name", flat=True
     )
+    variants = sorted({name for name in names.distinct() if slugify(name) == slug})
     if not variants:
         raise Http404("Ingen ledamot med det namnet.")
-    current_ids = list(
-        Document.objects.exclude(current_version=None).values_list("current_version_id", flat=True)
-    )
     records = list(
         VoteRecord.objects.filter(
             member_name__in=variants, vote__document_version_id__in=current_ids
@@ -528,6 +544,7 @@ def member_view(request, slug):
         "website/member.html",
         {
             "slug": slug,
+            "authority": authority,
             "name": variants[0],
             "variants": variants,
             "parties": [
@@ -549,16 +566,19 @@ def member_view(request, slug):
 
 def decisions_view(request):
     """Chronological feed of parsed agenda-item decisions in current versions."""
-    current_ids = list(
-        Document.objects.exclude(current_version=None).values_list("current_version_id", flat=True)
-    )
+    authority = Authority.objects.filter(slug=request.GET.get("kommun", "").strip()).first()
+    current_ids = _current_version_ids(authority)
     base = Decision.objects.filter(document_version_id__in=current_ids)
     outcome = request.GET.get("typ", "").strip() or None
     year = _int_param(request, "ar")
 
     decisions = (
         base.select_related("document_version__document")
-        .prefetch_related("votes__document_version", "tags__topic")
+        .prefetch_related(
+            "votes__document_version",
+            "tags__topic",
+            "document_version__document__associations__meeting__body__authority",
+        )
         .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
         .order_by("-meeting_date", "document_version_id", "sequence")
     )
@@ -571,7 +591,7 @@ def decisions_view(request):
     rows = []
     for decision in decisions:
         document = decision.document_version.document
-        association = document.associations.first()
+        association = next(iter(document.associations.all()), None)
         rows.append(
             {
                 "decision": decision,
@@ -592,7 +612,8 @@ def decisions_view(request):
             "total_decisions": base.count(),
             "outcome_options": Decision.Outcome.choices,
             "year_options": year_options,
-            "selected": {"typ": outcome, "ar": year},
+            "authority_options": Authority.objects.all(),
+            "selected": {"typ": outcome, "ar": year, "kommun": authority},
         },
     )
 
@@ -600,13 +621,9 @@ def decisions_view(request):
 def _cases_by_decision(decisions):
     """Map decision id -> Case, by the printed dnr within the decision's authority."""
     decisions = [decision for decision in decisions if decision.printed_dnr]
-    authority_by_document = dict(
-        DocumentAssociation.objects.filter(
-            document__in={decision.document_version.document_id for decision in decisions}
-        ).values_list("document_id", "meeting__body__authority_id")
-    )
+    authorities = _authority_by_document({decision.document_version.document_id for decision in decisions})
     cases = {
-        (case.authority_id, case.dnr): case
+        (case.authority, case.dnr): case
         for case in Case.objects.filter(
             dnr__in={normalize_dnr(decision.printed_dnr) for decision in decisions}
         ).select_related("authority")
@@ -614,7 +631,7 @@ def _cases_by_decision(decisions):
     return {
         decision.pk: cases.get(
             (
-                authority_by_document.get(decision.document_version.document_id),
+                authorities.get(decision.document_version.document_id),
                 normalize_dnr(decision.printed_dnr),
             )
         )
@@ -756,12 +773,11 @@ def agenda_item_view(request, pk):
     )
 
 
-def party_view(request, code):
-    """Voting statistics for one party across current document versions."""
+def party_view(request, authority, code):
+    """Voting statistics for one party in one municipality's current versions."""
+    authority = get_object_or_404(Authority, slug=authority)
     code = code.strip().upper()
-    current_ids = list(
-        Document.objects.exclude(current_version=None).values_list("current_version_id", flat=True)
-    )
+    current_ids = _current_version_ids(authority)
     records = list(
         VoteRecord.objects.filter(party_code=code, vote__document_version_id__in=current_ids)
         .select_related("vote", "vote__document_version__document")
@@ -834,6 +850,7 @@ def party_view(request, code):
         "website/party.html",
         {
             "code": code,
+            "authority": authority,
             "label": party_label(code),
             "css": party_css_class(code),
             "stance_counts": [
@@ -886,6 +903,7 @@ def document_detail_view(request, pk):
         )
         votes = _shape_votes(
             Vote.objects.filter(document_version=current)
+            .select_related("document_version")
             .prefetch_related("records", "reservations")
             .order_by("sequence"),
             seat_count=seat_count,
@@ -946,6 +964,11 @@ def status_view(request):
     }
     context = {
         "coverage": coverage,
+        "authorities": Authority.objects.annotate(
+            earliest=Min("bodies__meetings__date"),
+            latest=Max("bodies__meetings__date"),
+            meeting_count=Count("bodies__meetings"),
+        ),
         "meeting_count": Meeting.objects.count(),
         "document_count": Document.objects.count(),
         "indexed_version_count": DocumentVersion.objects.exclude(markdown="").count(),

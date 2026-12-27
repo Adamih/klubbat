@@ -93,12 +93,18 @@ class AgendaItem(models.Model):
 
 
 class Document(models.Model):
-    """A logical document, identified by its first-seen source URL."""
+    """A logical document, identified by its first-seen source URL.
+
+    A source that publishes the same file again under a new URL gives it a
+    content_key; those publications become associations of one document."""
 
     class DocType(models.TextChoices):
         KALLELSE = "kallelse", "Kallelse"
         AGENDA_LIST = "foredragningslista", "Föredragningslista"
         PROTOCOL = "protokoll", "Protokoll"
+        # The protocol again, with the debate appended. Not parsed: its
+        # decisions and votes are the protocol's own.
+        DEBATE_PROTOCOL = "debattprotokoll", "Protokoll med debatt"
         CASE = "arende", "Ärende"
         ATTACHMENT = "bilaga", "Bilaga"
         MOTION = "motion", "Motion"
@@ -109,7 +115,8 @@ class Document(models.Model):
 
     title = models.CharField(max_length=500)
     doc_type = models.CharField(max_length=30, choices=DocType.choices, default=DocType.OTHER)
-    primary_source_url = models.URLField(unique=True)
+    primary_source_url = models.URLField(max_length=1000, unique=True)
+    content_key = models.CharField(max_length=64, blank=True, db_index=True)
     first_seen_at = models.DateTimeField(auto_now_add=True)
     last_seen_at = models.DateTimeField(auto_now=True)
     # Latest retrieved version (may be superseded; older versions remain).
@@ -157,7 +164,7 @@ class DocumentVersion(models.Model):
 
     document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name="versions")
     sha256 = models.CharField(max_length=64, null=True, blank=True)
-    original_url = models.URLField()
+    original_url = models.URLField(max_length=1000)
     stored_path = models.CharField(max_length=500, blank=True)  # relative to ORIGINALS_DIR
     size_bytes = models.IntegerField(null=True, blank=True)
     retrieved_at = models.DateTimeField(null=True, blank=True)
