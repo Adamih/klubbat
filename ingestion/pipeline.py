@@ -41,6 +41,7 @@ from core.models import (
     DocumentVersion,
     IngestionRun,
     Meeting,
+    Vote,
 )
 
 from . import agenda_links, cases, decisions, ir, votes
@@ -255,7 +256,9 @@ def download_documents(docs_with_labels: list[tuple[Document, str, str | None]],
                 version.size_bytes = outcome["size"]
                 version.retrieved_at = timezone.now()
                 version.source_revision_label = revision_label
-                version.processing_status = DocumentVersion.Status.PENDING
+                # Unchanged bytes that are already extracted stay processed.
+                if version.processing_status != DocumentVersion.Status.PROCESSED:
+                    version.processing_status = DocumentVersion.Status.PENDING
                 version.save()
                 if created:
                     run.versions_created += 1
@@ -398,14 +401,19 @@ def extract_votes(
     limit: int | None = None,
     force: bool = False,
 ) -> dict:
-    """Stage C: parse recorded votes from IR markdown for processed versions.
+    """Stage C: parse recorded votes from IR markdown (protocols only).
 
     Versions stamped with the current vote-parser version are skipped unless
     force=True. One version's failure is recorded and does not abort the run.
+    Other documents quote committee votes and earlier protocols, which are not
+    votes of this meeting.
     """
+    Vote.objects.exclude(document_version__document__doc_type=Document.DocType.PROTOCOL).delete()
     queryset = DocumentVersion.objects.filter(
-        processing_status=DocumentVersion.Status.PROCESSED
-    ).exclude(markdown="")
+        processing_status=DocumentVersion.Status.PROCESSED,
+        markdown__gt="",
+        document__doc_type=Document.DocType.PROTOCOL,
+    )
     if not force:
         queryset = queryset.filter(
             Q(vote_parser_version__isnull=True) | ~Q(vote_parser_version=votes.VOTE_PARSER_VERSION)

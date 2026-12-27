@@ -34,7 +34,7 @@ def test_parse_decision_blocks():
     assert first.outcome == "annat"
     assert second.outcome == "bordlaggning"
     assert third.printed_dnr == "KSN-2026-00123"
-    assert third.outcome == "avslag"  # "besvara motionen med föredragningen"
+    assert third.outcome == "besvarad"  # "besvara motionen med föredragningen"
     assert third.decision_text.endswith("i ärendet.")  # cut at Ärendet
 
 
@@ -50,7 +50,59 @@ def test_parse_markdown_headings():
     assert decision.printed_agenda_number == 5
     assert decision.decision_text.startswith("Kommunfullmäktige beslutar")
     assert decision.decision_text.endswith("i ärendet.")
-    assert decision.outcome == "avslag"
+    assert decision.outcome == "besvarad"
+
+
+@pytest.mark.parametrize("text, outcome", [
+    ("att avslå motionen.", "avslag"),
+    ("att bifalla motionen.", "bifall"),
+    ("att besvara motionen med föredragning i ärendet.", "besvarad"),
+    ("att motionen anses besvarad.", "besvarad"),
+    ("att bifalla motionens första att-sats, samt 2. att avslå motionens andra att-sats.", "bifall"),
+    ("att besvara motionens första att-sats, samt 2. att avslå motionens andra att-sats.", "besvarad"),
+    ("att återremittera motionen för besvarande.", "ateremittera"),
+    ("att inlämnade motioner överlämnas till kommunstyrelsen för beredning.", "annat"),
+    ("att inlämnade interpellationer får ställas och besvaras.", "annat"),
+    ("att avslå förslaget.", "avslag"),
+])
+def test_decision_outcomes(text, outcome):
+    parsed = decisions.parse_markdown(f"§ 3 Ett ärende Beslut Kommunfullmäktige beslutar 1. {text}")
+    assert [d.outcome for d in parsed] == [outcome]
+
+
+def test_paragraph_signs_in_titles():
+    text = (
+        "§ 116 Val av nämndemän Inga ärenden har inkommit. "
+        "§ 117 Revidering av § 15 i lokala ordningsföreskrifter KSN-2024-01379 Beslut Kommunfullmäktige "
+        "beslutar 1. att anta revideringen. Beslutsgång Klart. "
+        "§ 118 Revisionsrapport i enlighet med 7§ Lag om insyn Beslut Kommunfullmäktige beslutar 1. att godkänna."
+    )
+    parsed = decisions.parse_markdown(text)
+    assert [(d.printed_agenda_number, d.printed_agenda_title) for d in parsed] == [
+        (117, "Revidering av § 15 i lokala ordningsföreskrifter"),
+        (118, "Revisionsrapport i enlighet med 7§ Lag om insyn"),
+    ]
+
+
+def test_repeated_wording_gets_its_own_page(stored_version):
+    from core.models import DocumentPage
+
+    document, version = stored_version
+    body = "Beslut Kommunfullmäktige beslutar 1. att avslå motionen."
+    pages = {
+        4: f"§ 7 Svar på motion om bänkar {body}",
+        6: f"§ 8 Svar på motion om träd {body}",
+        9: "§ 9 Svar på motion om stigar",
+        10: body,
+        12: f"§ 10 Svar på motion om broar {body}",
+    }
+    _seed_protocol(document, version, " ".join(pages.values()))
+    DocumentPage.objects.filter(document_version=version).delete()
+    for number, text in pages.items():
+        DocumentPage.objects.create(document_version=version, number=number, text=text)
+    pipeline.extract_decisions(run=pipeline.begin_run("test"))
+    found = dict(Decision.objects.values_list("printed_agenda_number", "page"))
+    assert found == {7: 4, 8: 6, 9: 10, 10: 12}
 
 
 def test_parse_markdown_without_headings():
@@ -83,7 +135,7 @@ def test_extract_decisions_pipeline_and_idempotency(stored_version):
     decision = Decision.objects.get()
     assert decision.printed_agenda_number == 3
     assert decision.printed_dnr == "KSN-2026-00123"
-    assert decision.outcome == "avslag"
+    assert decision.outcome == "besvarad"
     version.refresh_from_db()
     assert version.decision_parser_version == decisions.DECISION_PARSER_VERSION
 
@@ -160,7 +212,7 @@ def test_decisions_feed_and_filters(client, stored_version):
     res = client.get(reverse("website:decisions"))
     content = res.content.decode()
     assert "besvara motionen med föredragningen" in content
-    assert "vote-type-avslag" in content
+    assert "vote-type-besvarad" in content
     assert "Visa i protokollet (s. 12)" in content  # page reference restored
 
     res = client.get(reverse("website:decisions"), {"typ": "bifall"})

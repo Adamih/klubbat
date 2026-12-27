@@ -195,3 +195,30 @@ def test_finish_run_persists_failures():
     pipeline.finish_run(run)
     run.refresh_from_db()
     assert run.failures == 1
+
+
+def test_refreshing_unchanged_document_keeps_it_processed(stored_version, pdf_bytes):
+    document, version = stored_version
+    DocumentVersion.objects.filter(pk=version.pk).update(
+        processing_status=DocumentVersion.Status.PROCESSED, ir_version=IR_VERSION, markdown="text"
+    )
+
+    class StubFetcher:
+        content = pdf_bytes
+
+        def get(self, url):
+            return self
+
+    fetcher = StubFetcher()
+    run = pipeline.begin_run("test")
+    tasks = [(document, version.original_url, None)]
+    pipeline.download_documents(tasks, fetcher, refresh=True, run=run)
+    version.refresh_from_db()
+    assert version.processing_status == DocumentVersion.Status.PROCESSED
+    assert run.versions_created == 0
+
+    fetcher.content = pdf_bytes + b"\n% corrected"
+    pipeline.download_documents(tasks, fetcher, refresh=True, run=run)
+    document.refresh_from_db()
+    assert document.current_version != version
+    assert document.current_version.processing_status == DocumentVersion.Status.PENDING

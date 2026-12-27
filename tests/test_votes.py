@@ -117,6 +117,58 @@ def test_matching_tally_verifies():
     assert vote.records_match_tally is True
 
 
+@pytest.mark.parametrize("sentence, expected", [
+    ("Med 39 ja-röster mot 40 nej-röster finner", (39, 40, None)),
+    ("Med 44 ja-röster, 29 nej-röster och 8 som avstår finner", (44, 29, 8)),
+    ("Med 52 ja-röster och 29 nej-röster finner", (52, 29, None)),
+    ("Med 79 ja-röster och 2 ledamöter som avstår från att rösta finner", (79, 0, 2)),
+    ("Med 41 ja-röster, en frånvarande ledamot och 39 ledamöter som avstår finner", (41, 0, 39)),
+    ("Med 44 ja-röster mot 35 nej-röster, en ledamot frånvarande och en som avstår finner", (44, 35, 1)),
+    ("Med 41 ja-röster mot 40 ja-röster finner", (41, 40, None)),
+])
+def test_tally_wordings(sentence, expected):
+    [vote] = votes.parse_markdown(f"{sentence} ordföranden att kommunfullmäktige bifaller förslaget.")
+    assert (vote.tally_yes, vote.tally_no, vote.tally_abstain) == expected
+
+
+def _names(count, party="S"):
+    return [f"Anna {chr(65 + i)}lund ({party})" for i in range(count)]
+
+
+def test_list_survives_missing_party_comma_and_page_header():
+    text = (
+        "Omröstningsdetaljer Ja-röst avger: Erik Pelling (S), Kent Kumpula (SD), Lina Hamberg (UP). "
+        "Omröstningsdetaljer Ja-röst avger: Erik Pelling, 2026-04-27 Kent Kumpula (SD) Lina Hamberg (UP), "
+        "Evelina Kommunfullmäktige Datum: Protokoll 2026-04-27 Solem (KD) och Lina Hamberg "
+        "Nej-röst avger: Kent Kumpula (SD) Yrkanden Erik Pelling (S), Lina Hamberg (UP) yrkar bifall."
+    )
+    records = [(r.member_name, r.party_code, r.stance) for r in votes.parse_markdown(text)[1].records]
+    assert records == [
+        ("Erik Pelling", "S", "ja"), ("Kent Kumpula", "SD", "ja"), ("Lina Hamberg", "UP", "ja"),
+        ("Evelina Solem", "KD", "ja"), ("Lina Hamberg", "UP", "ja"), ("Kent Kumpula", "SD", "nej"),
+    ]
+
+
+def test_long_list_missing_one_name_is_the_same_vote():
+    text = (
+        "Med 21 ja-röster mot 1 nej-röster finner ordföranden bifall. Omröstningsdetaljer "
+        f"Ja-röst avger: {', '.join(_names(20))}. Nej-röst avger: Kent Kumpula (SD)."
+    )
+    [vote] = votes.parse_markdown(text)
+    assert (vote.tally_yes, len(vote.records), vote.records_match_tally) == (21, 21, False)
+
+
+def test_votes_quoted_in_other_documents_are_not_stored(stored_version):
+    document, version = _processed_version(stored_version)
+    _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
+    pipeline.extract_votes(run=pipeline.begin_run("test"))
+    assert Vote.objects.count() == 1
+    document.doc_type = "arende"
+    document.save(update_fields=["doc_type"])
+    pipeline.extract_votes(run=pipeline.begin_run("test"), force=True)
+    assert Vote.objects.count() == 0
+
+
 def test_multiple_blocks_and_standalone_between():
     first = "Omröstningsdetaljer\nJa-röst avger:\nErik Pelling (S).\n"
     middle = "Med 1 ja-röster mot 0 nej-röster beslutades bifall.\n"
@@ -244,6 +296,8 @@ def test_printed_agenda_item_captured_from_heading(stored_version):
 
 def _processed_version(stored_version):
     document, version = stored_version
+    document.doc_type = "protokoll"
+    document.save(update_fields=["doc_type"])
     version.processing_status = DocumentVersion.Status.PROCESSED
     version.save(update_fields=["processing_status"])
     return document, version

@@ -149,6 +149,7 @@ section.doc-page:target { border-color: var(--accent); }
 }
 .vote-type-bifall { background: #1a6b3c; }
 .vote-type-avslag { background: #a4262c; }
+.vote-type-besvarad { background: #2f5d8a; }
 .vote-type-avvisning { background: #8a4a12; }
 .vote-type-ateremittera { background: #9a6b00; }
 .vote-type-bordlaggning { background: #4a5a6a; }

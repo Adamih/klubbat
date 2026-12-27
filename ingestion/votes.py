@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
 
-VOTE_PARSER_VERSION = "omrostningsdetaljer-v8"
+VOTE_PARSER_VERSION = "omrostningsdetaljer-v9"
 
 # "Omröstningsdetaljer" introduces a block of named voter lists.
 MARKER_RE = re.compile(r"Omröstningsdetaljer", re.IGNORECASE)
@@ -36,11 +36,25 @@ STANCE_LABELS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # with its own labeled lists.
 ROUND_RE = re.compile(r"Omröstning nr\s+(\d{1,3})\b", re.IGNORECASE)
 
-# "Med 39 ja-röster mot 40 nej-röster" — printed when a vote is demanded.
-TALLY_RE = re.compile(
-    r"Med\s+(\d+)\s+ja-röster\s+mot\s+(\d+)\s+nej-röster(?:\s+med\s+(\d+)\s+avst(?:å|a)r)?",
-    re.IGNORECASE,
+# "Med 39 ja-röster mot 40 nej-röster" — printed when a vote is demanded. The
+# counts after the first vary: "44 ja-röster, 29 nej-röster och 8 som avstår",
+# "79 ja-röster och 2 ledamöter som avstår", and once "mot 40 ja-röster".
+TALLY_START_RE = re.compile(r"\bmed\s+(\d+)\s+ja-röster\b", re.IGNORECASE)
+TALLY_END_RE = re.compile(r"\bfinner\b|\bbeslut|\.(?:\s|$)", re.IGNORECASE)
+TALLY_NO_RE = re.compile(r"(\d+)\s+nej-röst|\bmot\s+(\d+)\s+ja-röst", re.IGNORECASE)
+_NUMBER_WORDS = {
+    "en": 1, "ett": 1, "två": 2, "tre": 3, "fyra": 4, "fem": 5,
+    "sex": 6, "sju": 7, "åtta": 8, "nio": 9, "tio": 10,
+}
+TALLY_ABSTAIN_RE = re.compile(
+    rf"\b(\d+|{'|'.join(_NUMBER_WORDS)})\s+(?:ledam\w+\s+)?(?:som\s+)?avst[åa]r\b", re.IGNORECASE
 )
+MAX_TALLY_CHARS = 200
+# A name list may differ from the stated count by this many names (the protocol
+# sometimes omits or misplaces one) and still belong to it, if it is long
+# enough for the similarity to mean something.
+NEAR_TALLY_NAMES = 2
+NEAR_TALLY_MIN_NAMES = 20
 PROPOSITION_RE = re.compile(r"omröstningsproposition(?:en)?\s*:\s*", re.IGNORECASE)
 
 # Page furniture that survives the layout pass on some documents. Only the
@@ -48,6 +62,7 @@ PROPOSITION_RE = re.compile(r"omröstningsproposition(?:en)?\s*:\s*", re.IGNOREC
 PAGE_NOISE_RES: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bSida\s+\d+(?:\s*\(\d+\)|\s+av\s+\d+)?", re.IGNORECASE),
     re.compile(r"\bProtokoll\s+\d{4}-\d{2}-\d{2}", re.IGNORECASE),
+    re.compile(r"\bKommunfullmäktige\s+Datum:"),
     re.compile(r"(?<=\s)\d+\s*\(\d+\)(?=\s)"),  # leftover "27 (73)" page refs
     re.compile(r"(?<=\s)\(\d+\)(?=\s)"),  # standalone "(73)" page refs
 )
@@ -59,6 +74,15 @@ ITEM_RE = re.compile(
     r"\s*\((?P<party>[^()\d]{1,10})\)"
     r"(?P<sep>\s*,|\s+och\b|\s*\.)?"
 )
+
+# A page header's date can land inside a printed name.
+DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+# A name printed as a list item somewhere in the protocol.
+LISTED_NAME_RE = re.compile(
+    r"(?:[,:]|\boch)\s+(?P<name>[A-ZÅÄÖ][^,.;:()]{3,60}?)\s*\((?P<party>[^()\d]{1,10})\)"
+)
+# A list item whose party is missing: "Therez Almerfors, Sofia Andersson (M)".
+BARE_ITEM_RE = re.compile(r"\s*(?:och\s+)?(?P<name>[^,.;:()]+?)\s*(?P<sep>,|\boch\b|$)")
 
 # A reservation entry: "(M), (KD) och (SD) reserverar sig ..." optionally
 # preceded by words like "Närvarande ledamöter" or the party's name. The
@@ -85,11 +109,13 @@ RESERVATION_HEADING_STRIP_RE = re.compile(
 # Agenda item heading as printed in protocols: "§ 123 Svar på motion om att
 # utreda en breddning av Kungsängsbron från Therez Almerfors (M)
 # KSN-2024-03238 Beslut". The title runs to the optional diarienummer or the
-# "Beslut" keyword that starts the decision text. Shared by the decision
-# parser (ingestion/decisions.py).
+# "Beslut" keyword that starts the decision text. A title may cite a law or
+# statute paragraph ("Revidering av § 15 i …", "enligt 7§ Lag …"); any other §
+# starts the next heading. Shared by the decision parser
+# (ingestion/decisions.py).
 AGENDA_HEADING_RE = re.compile(
     r"§\s*(?P<number>\d{1,3})\s+"
-    r"(?P<title>[^§\n]{3,300}?)"
+    r"(?P<title>(?:[^§\n]|(?<=\d)\s?§(?!\s*\d)|§(?=\s*\d{1,3}\s+[a-zåäö])){3,300}?)"
     r"(?:\s+(?P<dnr>[A-ZÅÄÖ]{2,6}-\d{4}-\d{3,6}))?"
     r"\s+Beslut\b"
 )
@@ -99,7 +125,7 @@ AGENDA_HEADING_RE = re.compile(
 _VOTE_TYPE_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ateremittera", re.compile(r"återremitter", re.IGNORECASE)),
     ("bifall", re.compile(r"\bbifall(?:a|s)?\b|biföll", re.IGNORECASE)),
-    ("avslag", re.compile(r"\bavslag\b|avslår|avslås\b", re.IGNORECASE)),
+    ("avslag", re.compile(r"\bavslag\b|\bavslå(?:r|s)?\b", re.IGNORECASE)),
     ("avvisning", re.compile(r"\bavvis(?:a|ad|as|ning)\b", re.IGNORECASE)),
     ("bordlaggning", re.compile(r"bordlägg", re.IGNORECASE)),
     (
@@ -184,21 +210,48 @@ def _clean_page_noise(text: str) -> str:
     return text
 
 
-def _scan_list(text: str, start: int, limit: int) -> list[tuple[str, str]]:
-    """Consume 'Name (P), Name (P) och Name (P).' from start while list syntax holds."""
+def _person_name(raw: str) -> str:
+    return _normalize(DATE_RE.sub(" ", raw))
+
+
+def _listed_names(text: str) -> dict[str, str]:
+    """Names printed in the text's lists -> party ("" when namesakes differ)."""
+    names: dict[str, str] = {}
+    for match in LISTED_NAME_RE.finditer(text):
+        name, party = _person_name(match.group("name")), match.group("party").strip().upper()
+        names[name] = party if names.get(name, party) == party else ""
+    return names
+
+
+def _scan_list(text: str, start: int, limit: int, listed: dict[str, str]) -> list[tuple[str, str]]:
+    """Consume 'Name (P), Name (P) och Name (P).' from start while list syntax holds.
+
+    A missing party or comma does not end the list when the name in question is
+    listed elsewhere in the protocol.
+    """
     records: list[tuple[str, str]] = []
     pos = start
     while pos < limit:
         match = ITEM_RE.match(text, pos)
         if match is None:
-            break
-        name = _normalize(match.group("name"))
+            bare = BARE_ITEM_RE.match(text[pos:limit])
+            party = listed.get(_person_name(bare.group("name"))) if bare else None
+            if not party:
+                break
+            records.append((_person_name(bare.group("name")), party))
+            pos += bare.end()
+            continue
+        name = _person_name(match.group("name"))
         party = match.group("party").strip().upper()
         if not name or not party:
             break
         records.append((name, party))
         pos = match.end()
         sep = (match.group("sep") or "").strip()
+        if not sep:
+            following = ITEM_RE.match(text, pos)
+            if following and following.end() <= limit and _person_name(following.group("name")) in listed:
+                continue  # only the comma is missing
         if sep != "," and sep != "och":
             break  # "." or nothing -> the list ended; trailing narrative must not be scanned
     return records
@@ -214,13 +267,13 @@ def _stance_sections(text: str, start: int, end: int) -> list[tuple[int, int, st
     return sections
 
 
-def _parse_lists(text: str, start: int, end: int) -> list[ParsedRecord]:
+def _parse_lists(text: str, start: int, end: int, listed: dict[str, str]) -> list[ParsedRecord]:
     records: list[ParsedRecord] = []
     sections = _stance_sections(text, start, end)
     for i, (label_start, label_end, stance) in enumerate(sections):
         limit = sections[i + 1][0] if i + 1 < len(sections) else end
         limit = min(limit, label_end + 4000)
-        for position, (name, party) in enumerate(_scan_list(text, label_end, limit), start=1):
+        for position, (name, party) in enumerate(_scan_list(text, label_end, limit, listed), start=1):
             records.append(ParsedRecord(position, name, party, stance))
     return records
 
@@ -330,6 +383,34 @@ def _parse_reservations(window: str) -> list[ParsedReservation]:
     return parsed
 
 
+def _find_tallies(text: str) -> list[dict]:
+    """Stated vote counts: position, ja, nej and (when printed) avstår."""
+    tallies = []
+    for match in TALLY_START_RE.finditer(text):
+        clause = text[match.end():match.end() + MAX_TALLY_CHARS]
+        end = TALLY_END_RE.search(clause)
+        if end:
+            clause = clause[:end.start()]
+        no = TALLY_NO_RE.search(clause)
+        abstain = TALLY_ABSTAIN_RE.search(clause)
+        if no is None and abstain is None:
+            continue
+        abstain_count = None
+        if abstain:
+            raw = abstain.group(1).lower()
+            abstain_count = _NUMBER_WORDS.get(raw) or int(raw)
+        tallies.append(
+            {
+                "pos": match.start(),
+                "yes": int(match.group(1)),
+                "no": int(no.group(1) or no.group(2)) if no else 0,
+                "abstain": abstain_count,
+                "sentence": _sentence_at(text, match.start()),
+            }
+        )
+    return tallies
+
+
 def _segments_and_trailing(gap: str) -> tuple[list[dict], str]:
     """Split a between-blocks gap into vote segments keyed by tally sentences.
 
@@ -337,16 +418,7 @@ def _segments_and_trailing(gap: str) -> tuple[list[dict], str]:
     earlier segments (contested votes printed without name lists) and a
     trailing proposition without a tally are handled by the caller.
     """
-    tallies = [
-        {
-            "pos": match.start(),
-            "yes": int(match.group(1)),
-            "no": int(match.group(2)),
-            "abstain": int(match.group(3)) if match.group(3) else None,
-            "sentence": _sentence_at(gap, match.start()),
-        }
-        for match in TALLY_RE.finditer(gap)
-    ]
+    tallies = _find_tallies(gap)
     props = [match for match in PROPOSITION_RE.finditer(gap)]
     segments = []
     for entry in tallies:
@@ -381,7 +453,7 @@ def _round_starts(window: str) -> list[int]:
     return starts
 
 
-def _parse_window(window: str) -> list[tuple[int, ParsedVote]]:
+def _parse_window(window: str, listed: dict[str, str]) -> list[tuple[int, ParsedVote]]:
     """(round_start_offset, ParsedVote) pairs for one details-block window."""
     parsed: list[tuple[int, ParsedVote]] = []
     round_starts = _round_starts(window)
@@ -391,35 +463,50 @@ def _parse_window(window: str) -> list[tuple[int, ParsedVote]]:
         for j, group_start in enumerate(boundaries):
             group_end = boundaries[j + 1] if j + 1 < len(boundaries) else seg_end
             vote = ParsedVote()
-            vote.records = _parse_lists(window, group_start, group_end)
+            vote.records = _parse_lists(window, group_start, group_end, listed)
             vote.has_details = bool(vote.records)
             if vote.records:
                 parsed.append((group_start, vote))
     return parsed
 
 
-def _tally_matches(vote: ParsedVote, segment: dict) -> bool:
+def _tally_distance(vote: ParsedVote, segment: dict) -> int:
+    """How many names the vote's lists differ from the stated count by."""
     counts = {"ja": 0, "nej": 0, "avstar": 0}
     for record in vote.records:
         if record.stance in counts:
             counts[record.stance] += 1
-    match = counts["ja"] == segment["yes"] and counts["nej"] == segment["no"]
-    if match and segment["abstain"] is not None:
-        match = counts["avstar"] == segment["abstain"]
-    return match
+    distance = abs(counts["ja"] - segment["yes"]) + abs(counts["nej"] - segment["no"])
+    if segment["abstain"] is not None:
+        distance += abs(counts["avstar"] - segment["abstain"])
+    return distance
+
+
+def _attach_tallies(rounds: list[tuple[int, ParsedVote]], segments: list[dict]) -> dict[int, int]:
+    """Round index -> index of the stated count it belongs to.
+
+    Exact matches are paired first; a long list that is a name or two off then
+    takes a leftover count, and is flagged as not matching it.
+    """
+    attached: dict[int, int] = {}
+    for tolerance in (0, NEAR_TALLY_NAMES):
+        for seg_index, segment in enumerate(segments):
+            if seg_index in attached.values():
+                continue
+            for i, (_, vote) in enumerate(rounds):
+                if i in attached or (tolerance and len(vote.records) < NEAR_TALLY_MIN_NAMES):
+                    continue
+                if _tally_distance(vote, segment) <= tolerance:
+                    attached[i] = seg_index
+                    break
+    return attached
 
 
 def _finalize(vote: ParsedVote) -> None:
     if vote.tally_yes is None or not vote.records:
         return
-    counts = {"ja": 0, "nej": 0, "avstar": 0}
-    for record in vote.records:
-        if record.stance in counts:
-            counts[record.stance] += 1
-    match = counts["ja"] == vote.tally_yes and counts["nej"] == vote.tally_no
-    if match and vote.tally_abstain is not None:
-        match = counts["avstar"] == vote.tally_abstain
-    vote.records_match_tally = match
+    stated = {"yes": vote.tally_yes, "no": vote.tally_no, "abstain": vote.tally_abstain}
+    vote.records_match_tally = _tally_distance(vote, stated) == 0
 
 
 def parse_markdown(markdown: str) -> list[ParsedVote]:
@@ -428,6 +515,7 @@ def parse_markdown(markdown: str) -> list[ParsedVote]:
     if not text:
         return []
     markers = [match.start() for match in MARKER_RE.finditer(text)]
+    listed = _listed_names(text)
     # "§ N <title> ... Beslut" headings, for resolving each vote's agenda item.
     headings = [
         (match.start(), int(match.group("number")), _normalize(match.group("title")))
@@ -471,22 +559,16 @@ def parse_markdown(markdown: str) -> list[ParsedVote]:
         gap_start = markers[k - 1] if k else 0
         segments, trailing_prop = _segments_and_trailing(text[gap_start:marker])
         block_end = markers[k + 1] if k + 1 < len(markers) else len(text)
-        rounds = _parse_window(text[marker:block_end])
+        rounds = _parse_window(text[marker:block_end], listed)
         reservation_windows = _reservation_windows(text, gap_start, segments, marker)
         parsed_windows = {i: _parse_reservations(window) for i, window in reservation_windows.items()}
 
         # Gap tallies attach to the round whose named counts verify them; the
         # rest stand alone (contested votes printed without name lists).
-        attached: dict[int, int] = {}
+        attached = _attach_tallies(rounds, segments)
         for seg_index, segment in enumerate(segments):
-            target = next(
-                (i for i, (_, vote) in enumerate(rounds) if i not in attached and _tally_matches(vote, segment)),
-                None,
-            )
-            if target is None:
+            if seg_index not in attached.values():
                 emit_standalone(segment, gap_start, parsed_windows.get(seg_index, []))
-            else:
-                attached[target] = seg_index
 
         for i, (seg_start, round_vote) in enumerate(rounds):
             seg_index = attached.get(i)
@@ -527,7 +609,7 @@ def parse_markdown(markdown: str) -> list[ParsedVote]:
 def store(version, parsed: list[ParsedVote]) -> tuple[int, int]:
     """Replace the version's Vote/VoteRecord/VoteReservation rows. Call inside a transaction."""
     from core.models import Vote, VoteRecord, VoteReservation  # local import: parser stays import-light
-    from core.textmatch import find_page
+    from core.textmatch import find_heading_page, find_page
 
     Vote.objects.filter(document_version=version).delete()
     votes_created = 0
@@ -535,15 +617,19 @@ def store(version, parsed: list[ParsedVote]) -> tuple[int, int]:
     for sequence, parsed_vote in enumerate(parsed, start=1):
         # Best-effort page reference: the result sentence, else the
         # proposition, else the first named voter.
+        heading_page = find_heading_page(
+            version.pk, parsed_vote.printed_agenda_number, parsed_vote.printed_agenda_title
+        )
         page = None
         for needle in (
             parsed_vote.outcome_text,
             parsed_vote.proposition,
             parsed_vote.records[0].member_name if parsed_vote.records else "",
         ):
-            page = find_page(version.pk, needle)
+            page = find_page(version.pk, needle, first_page=heading_page)
             if page is not None:
                 break
+        page = page or heading_page
         vote = Vote.objects.create(
             document_version=version,
             sequence=sequence,

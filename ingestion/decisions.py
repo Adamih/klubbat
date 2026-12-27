@@ -27,7 +27,7 @@ from ingestion.votes import (
 
 log = logging.getLogger(__name__)
 
-DECISION_PARSER_VERSION = "beslut-v6"
+DECISION_PARSER_VERSION = "beslut-v7"
 
 # Section headings that end the decision text. Order in the protocol varies;
 # the first match inside the block ends it. Case-sensitive on purpose: the
@@ -37,11 +37,19 @@ SECTION_MARKER_RE = re.compile(
     r"Huvudinnehåll|Tjänsteskrivelse|Bakgrund|Bedömning|Rekommendation|Närvarande)\b"
 )
 
-# Decision phrases specific to Uppsala protocols that the vote classifier
-# does not cover: answering a motion/interpellation "med föredragningen" is
-# how a motion is declined; fastställa/godkänna/bevilja are adoptions.
+# A motion can be adopted, rejected, or "besvarad": answered without either.
+# Several att-satser can go different ways; any adopted part counts as bifall,
+# and avslag means that nothing was adopted or answered.
+MOTION_RE = re.compile(r"\bmotion|\batt-sats", re.IGNORECASE)
+_MOTION_OUTCOME_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ateremittera", re.compile(r"återremitter", re.IGNORECASE)),
+    ("bifall", re.compile(r"\bbifall", re.IGNORECASE)),
+    ("besvarad", re.compile(r"\bbesvara(?:s|d|de)?\b", re.IGNORECASE)),
+)
+
+# Decision phrases that the vote classifier does not cover:
+# fastställa/godkänna/bevilja are adoptions.
 _DECISION_EXTRA_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("avslag", re.compile(r"besvara (?:motionen|interpellationen|frågan) med föredragningen")),
     ("bifall", re.compile(r"\b(?:fastställ(?:er|a)|godkänn(?:er|a)|bevilj(?:ar|a))\b")),
 )
 
@@ -60,6 +68,10 @@ class ParsedDecision:
 def _classify_decision(decision_text: str) -> str:
     from ingestion.votes import _classify_vote
 
+    if MOTION_RE.search(decision_text):
+        for outcome_code, pattern in _MOTION_OUTCOME_RES:
+            if pattern.search(decision_text):
+                return outcome_code
     outcome = _classify_vote(decision_text, "")
     if outcome != "annat":
         return outcome
@@ -101,12 +113,18 @@ def parse_markdown(markdown: str) -> list[ParsedDecision]:
 def store(version, parsed: list[ParsedDecision]) -> int:
     """Replace the version's Decision rows. Call inside a transaction."""
     from core.models import Decision
-    from core.textmatch import find_page
+    from core.textmatch import find_heading_page, find_page
 
     Decision.objects.filter(document_version=version).delete()
     for sequence, parsed_decision in enumerate(parsed, start=1):
-        # Best-effort page reference: the decision text, else the title.
-        page = find_page(version.pk, parsed_decision.decision_text)
+        # Best-effort page reference. Many decisions share the same wording, so
+        # the text only counts on the heading's page or the one after it.
+        heading_page = find_heading_page(
+            version.pk, parsed_decision.printed_agenda_number, parsed_decision.printed_agenda_title
+        )
+        page = find_page(version.pk, parsed_decision.decision_text, first_page=heading_page)
+        if heading_page is not None and (page is None or page > heading_page + 1):
+            page = heading_page
         if page is None:
             page = find_page(version.pk, parsed_decision.printed_agenda_title)
         Decision.objects.create(

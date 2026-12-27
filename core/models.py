@@ -331,6 +331,7 @@ class Decision(models.Model):
     class Outcome(models.TextChoices):
         BIFALL = "bifall", "Bifall"
         AVSLAG = "avslag", "Avslag"
+        BESVARAD = "besvarad", "Besvarad"
         AVVISNING = "avvisning", "Avvisning"
         ATEREMITTERA = "ateremittera", "Återremittering"
         BORDLAGGNING = "bordlaggning", "Bordläggning"
