@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Beslut</h1>
 <p class="meta">
-    {{ total_decisions }} beslut i aktuella dokumentversioner. Besluten är utplockade ur
+    {{ total }} beslut i aktuella dokumentversioner. Besluten är utplockade ur
     protokollens "Beslut"-block per §-ärende — de flesta fattas utan omröstning; röstningar
     länkas där de finns.
 </p>
@@ -65,4 +65,5 @@
     <li class="notice">Inga beslut matchar filtret.</li>
     {% endfor %}
 </ul>
+{% include "website/_pagination.html" %}
 {% endblock %}

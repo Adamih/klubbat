@@ -7,6 +7,7 @@ from pathlib import Path
 
 import mistune
 from django.conf import settings
+from django.core.paginator import Paginator
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, render
@@ -35,6 +36,8 @@ from search.forms import word_forms
 from search.query import build_match_query
 
 PAGE_SIZE = 20
+DECISIONS_PER_PAGE = 50
+VOTES_PER_PAGE = 20
 _TYPE_LABELS = dict(Document.DocType.choices)
 _STANCE_ORDER = ("ja", "nej", "avstar", "franvarande")
 _STANCE_LABELS = dict(Vote.Stance.choices)
@@ -204,6 +207,23 @@ def _int_param(request, name):
         return int(raw)
     except ValueError:
         return None
+
+
+def _paginate(request, queryset, per_page):
+    """The rows of the requested page (?sida=), and the context _pagination.html needs.
+
+    Page numbers outside the list give the nearest page that exists."""
+    paginator = Paginator(queryset, per_page)
+    filters = request.GET.copy()
+    filters.pop("sida", None)
+    number = min(max(1, _int_param(request, "sida") or 1), paginator.num_pages)
+    context = {
+        "total": paginator.count,
+        "page": number,
+        "page_count": paginator.num_pages,
+        "base_qs": filters.urlencode(),
+    }
+    return list(paginator.page(number)), context
 
 
 def _date_param(request, name):
@@ -407,7 +427,7 @@ def votes_view(request):
         base_votes.select_related("document_version__document")
         .prefetch_related("records", "reservations", "document_version__document__associations__meeting__body__authority")
         .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
-        .order_by("-meeting_date", "document_version_id", "sequence")
+        .order_by("-meeting_date", "document_version_id", "sequence", "pk")
     )
     if party:
         votes = votes.filter(
@@ -418,8 +438,9 @@ def votes_view(request):
     if year:
         votes = votes.filter(meeting_date__year=year)
 
-    shaped = _shape_votes(votes)
-    for row, vote in zip(shaped, votes):
+    page_votes, pagination = _paginate(request, votes, VOTES_PER_PAGE)
+    shaped = _shape_votes(page_votes)
+    for row, vote in zip(shaped, page_votes):
         document = vote.document_version.document
         row["document"] = document
         association = next(iter(document.associations.all()), None)
@@ -440,8 +461,8 @@ def votes_view(request):
         "website/votes.html",
         {
             "votes": shaped,
-            "total_votes": base_votes.count(),
-            "total_records": VoteRecord.objects.filter(vote__document_version_id__in=current_ids).count(),
+            **pagination,
+            "total_records": VoteRecord.objects.filter(vote__in=votes.order_by().values("pk")).count(),
             "party_options": party_options,
             "year_options": year_options,
             "authority_options": Authority.objects.all(),
@@ -580,16 +601,17 @@ def decisions_view(request):
             "document_version__document__associations__meeting__body__authority",
         )
         .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
-        .order_by("-meeting_date", "document_version_id", "sequence")
+        .order_by("-meeting_date", "document_version_id", "sequence", "pk")
     )
     if outcome:
         decisions = decisions.filter(outcome=outcome)
     if year:
         decisions = decisions.filter(meeting_date__year=year)
 
-    cases = _cases_by_decision(decisions)
+    page_decisions, pagination = _paginate(request, decisions, DECISIONS_PER_PAGE)
+    cases = _cases_by_decision(page_decisions)
     rows = []
-    for decision in decisions:
+    for decision in page_decisions:
         document = decision.document_version.document
         association = next(iter(document.associations.all()), None)
         rows.append(
@@ -609,7 +631,7 @@ def decisions_view(request):
         "website/decisions.html",
         {
             "rows": rows,
-            "total_decisions": base.count(),
+            **pagination,
             "outcome_options": Decision.Outcome.choices,
             "year_options": year_options,
             "authority_options": Authority.objects.all(),

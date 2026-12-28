@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Röstningar</h1>
 <p class="meta">
-    {{ total_votes }} omröstningar i aktuella dokumentversioner · {{ total_records }} namngivna röster.
+    {{ total }} omröstning{{ total|pluralize:"ar" }} i aktuella dokumentversioner · {{ total_records }} namngivna röster.
     Namnlistor finns bara där röstlängd förts i protokollet; övriga visar enbart röstantal.
 </p>
 
@@ -71,4 +71,5 @@
     <li class="notice">Inga röstningar matchar filtret.</li>
     {% endfor %}
 </ul>
+{% include "website/_pagination.html" %}
 {% endblock %}
