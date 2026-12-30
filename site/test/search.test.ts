@@ -71,10 +71,11 @@ test("results are paged, and links keep the search", async () => {
   assert.deepEqual(pages.map((html) => hits(html).length), [20, 20, 5]);
   assert.equal(new Set(pages.flatMap(hits)).size, 45);
   assert.match(pages[1], /45 träff\(i\)ar i dokument — sida 2 av 3/);
-  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=1">Föregående/);
-  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=3">Nästa/);
-  assert.match(await site.get("/", { q: "budget", sida: 999 }), /sida 3 av 3/);
-  for (const sida of ["x", -3, 0]) assert.match(await site.get("/", { q: "budget", sida }), /sida 1 av 3/);
+  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=1" rel="prev">Föregående/);
+  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=3" rel="next">Nästa/);
+  assert.match(pages[1], /<nav class="pagination" aria-label="Sidor">/);
+  assert.match(await site.get("/", { q: "budget", sida: 999 }), /Sida 3 av 3/);
+  for (const sida of ["x", -3, 0]) assert.match(await site.get("/", { q: "budget", sida }), /Sida 1 av 3/);
 });
 
 test("searches without words, and none at all", async () => {

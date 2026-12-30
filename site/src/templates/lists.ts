@@ -186,10 +186,7 @@ function searchResults(result: SearchResult) {
   return html`<p class="result-meta">${total} träff(i)ar i dokument — sida ${paging.page} av ${paging.pageCount}</p>
   <ol class="results">${hits.map(searchHit)}
   </ol>
-  <div class="pagination">
-    ${paging.page > 1 && html`<a href="${paging.href(paging.page - 1)}">Föregående</a>`}
-    ${paging.page < paging.pageCount && html`<a href="${paging.href(paging.page + 1)}">Nästa</a>`}
-  </div>`;
+  ${pagination(paging)}`;
 }
 
 export const searchPage = (options: Options, chosen: Chosen, result: SearchResult) =>
