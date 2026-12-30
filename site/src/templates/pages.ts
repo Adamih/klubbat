@@ -50,7 +50,7 @@ ${years.map(
   )}
 </ul>`,
 )}
-${years.length === 0 && html`<p class="notice">Inga möten inlästa ännu. Kör ingetionskommandona först.</p>`}`,
+${years.length === 0 && html`<p class="notice">Inga möten att visa ännu.</p>`}`,
   );
 
 const agendaDecision = (decision: Decision, itemId: number, withTitle: boolean) => html`

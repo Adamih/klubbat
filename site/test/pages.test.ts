@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { meetingPage } from "../src/templates/pages.ts";
+import { meetingPage, meetingsPage } from "../src/templates/pages.ts";
 import type { MeetingPage } from "../src/types.ts";
 
 const MEETING: MeetingPage = {
@@ -28,3 +28,5 @@ test("agenda items lead to their pages, with or without a number", () => {
   assert.match(html, /<a href="\/arende\/7\/">Punkt 5–6<\/a>: Ny skola/);
   assert.match(html, /<a href="\/arende\/8\/">Frågestund<\/a>/);
 });
+
+test("an empty meeting list says so", () => assert.match(String(meetingsPage([])), /Inga möten att visa ännu/));
