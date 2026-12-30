@@ -1,11 +1,9 @@
 """Vote extraction (stage C): parser, pipeline wiring, and document page UI."""
 
 import pytest
-from django.urls import reverse
 
 from core.models import AgendaItem, DocumentAssociation, DocumentVersion, Vote, VoteRecord
 from ingestion import pipeline, votes
-from publishing import rows
 
 pytestmark = pytest.mark.django_db
 
@@ -334,102 +332,3 @@ def test_extract_votes_pipeline_and_idempotency(stored_version):
     assert stats3["votes"] == 1
     assert Vote.objects.count() == 1
     assert VoteRecord.objects.count() == 8
-
-
-def test_document_detail_shows_votes_section(client, stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(
-        document,
-        version,
-        f"Med 6 ja-röster mot 2 nej-röster beslutades bifall.\nOmröstningsdetaljer\n{JA_LIST}",
-    )
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-    res = client.get(reverse("website:document-detail", args=[document.pk]))
-    assert res.status_code == 200
-    content = res.content.decode()
-    assert "Röstningar" in content
-    assert 'title="Socialdemokraterna"' in content  # party chip with full name
-    assert 'class="party-position"' in content
-    assert "Erik Pelling" in content
-    assert reverse("website:member", args=["uppsala-kommun", "erik-pelling"]) in content  # name links to member page
-    assert 'id="page-3"' in content  # per-page sections render
-    assert "Visa i text (s. 3)" in content  # page reference restored
-    assert "ai-vote-button" in content  # per-vote AI explainer
-
-
-def test_document_detail_without_votes_hides_section(client, stored_version):
-    document, version = _processed_version(stored_version)
-    res = client.get(reverse("website:document-detail", args=[document.pk]))
-    assert res.status_code == 200
-    assert '<section class="votes">' not in res.content.decode()
-
-
-def test_vote_rows_hold_what_the_list_filters_on(stored_version):
-    document, version = _processed_version(stored_version)
-    text = f"Med 6 ja-röster mot 2 nej-röster beslutades bifall.\nOmröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}"
-    _seed_markdown(document, version, text)
-    assert [row[-1] for row in rows.doc_rows()] == [0]  # no votes yet
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-    assert [row[-1] for row in rows.doc_rows()] == [1]
-
-    [(pk, date, version_id, _, vote_type, authorities, parties, records, html)] = rows.vote_rows()
-    assert (pk, date, version_id) == (Vote.objects.get().pk, "2025-01-27", version.pk)
-    assert (vote_type, authorities, records) == ("bifall", ",uppsala-kommun,", 8)
-    assert ",S," in parties and ",M," in parties and ",C," not in parties
-    assert document.title in html and "vote-type-bifall" in html and 'href="/dokument/' in html
-
-
-def test_meeting_detail_shows_vote_chip(client, stored_version, source_tree):
-    _, _, meeting = source_tree
-    document, version = _processed_version(stored_version)
-    agenda_item = AgendaItem.objects.create(meeting=meeting, agenda_number=12, title="Trafikfrågan")
-    association = DocumentAssociation.objects.get(document=document, meeting=meeting)
-    association.agenda_item = agenda_item
-    association.save(update_fields=["agenda_item"])
-    _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-
-    res = client.get(reverse("website:meeting-detail", args=[meeting.pk]))
-    assert res.status_code == 200
-    content = res.content.decode()
-    assert "vote-chip" in content
-    assert f"#vote-{Vote.objects.get().pk}" in content
-    assert "Röstningar (1)" in content  # chip on the document entry too
-
-
-def test_meeting_detail_without_votes_has_no_chip(client, stored_version, source_tree):
-    _, _, meeting = source_tree
-    document, version = _processed_version(stored_version)
-    AgendaItem.objects.create(meeting=meeting, agenda_number=12, title="Trafikfrågan")
-    res = client.get(reverse("website:meeting-detail", args=[meeting.pk]))
-    assert res.status_code == 200
-    assert "vote-chip" not in res.content.decode()
-
-
-def test_member_page_shows_voting_history(client, stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}")
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-
-    res = client.get(reverse("website:member", args=["uppsala-kommun", "erik-pelling"]))
-    assert res.status_code == 200
-    content = res.content.decode()
-    assert "Erik Pelling" in content
-    assert "1 ja" in content
-    assert reverse("website:document-detail", args=[document.pk]) in content
-    assert "stance-badge" in content
-
-    res = client.get(reverse("website:member", args=["uppsala-kommun", "finns-inte"]))
-    assert res.status_code == 404
-
-
-def test_seat_count_sanity_warning(client, stored_version, source_tree):
-    _, body, _ = source_tree
-    body.seat_count = 3
-    body.save(update_fields=["seat_count"])
-    document, version = _processed_version(stored_version)
-    _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")  # 8 named voters > 3 seats
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-
-    res = client.get(reverse("website:document-detail", args=[document.pk]))
-    assert "överstiger antalet ledamöter" in res.content.decode()

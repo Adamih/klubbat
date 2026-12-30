@@ -4,7 +4,6 @@ import pytest
 
 from core.models import Decision, Document, DocumentVersion, LabelledExample, Tag, Topic
 from ingestion import classify, pipeline
-from publishing import rows
 
 pytestmark = pytest.mark.django_db
 
@@ -207,29 +206,6 @@ def test_dnr_prior_breaks_ties(stored_version, classified):
     pipeline.classify_content(run=pipeline.begin_run("test"))
     # All similarities are 0; the PBN prior lifts stadsbyggnad to the top.
     assert Tag.objects.get(decision__isnull=False).topic.slug == "stadsbyggnad"
-
-
-def test_search_topic_filter(stored_version, classified):
-    document, version = _processed(stored_version, "Spårvägen till Stenhagen behandlades vid mötet.")
-    decision = _seed_decision(
-        version, "Svar på motion om skolpersonal", "Kommunfullmäktige beslutar om skolresultat."
-    )
-    pipeline.classify_content(run=pipeline.begin_run("test"))
-
-    # A document has the topics of its decisions.
-    assert list(rows.doc_topic_rows()) == [(version.pk, Topic.objects.get(slug="skola").pk)]
-
-
-def test_decisions_page_shows_topic_chips(listed, stored_version, classified):
-    document, version = _processed(stored_version)
-    _seed_decision(
-        version, "Svar på motion om skolpersonal", "Kommunfullmäktige beslutar om skolresultat."
-    )
-    pipeline.classify_content(run=pipeline.begin_run("test"))
-
-    content = listed("decisions")
-    assert "topic-chip" in content
-    assert "amne=skola" in content
 
 
 @pytest.mark.parametrize(

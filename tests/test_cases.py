@@ -1,7 +1,6 @@
 """Case building: dnr stitching, title pairing, and the case page UI."""
 
 import pytest
-from django.urls import reverse
 
 from core.models import (
     AgendaItem,
@@ -112,72 +111,7 @@ _PROTOCOL_TEXT = (
 )
 
 
-def test_case_page_shows_documents_decisions_and_votes(client, source_tree, stored_version):
-    _, _, meeting = source_tree
-    document, version = stored_version
-    document.doc_type = "protokoll"
-    document.save(update_fields=["doc_type"])
-    AgendaItem.objects.create(
-        meeting=meeting,
-        agenda_number=12,
-        title="Svar på interpellation om Saturnus från Emil Eneblad (SD)",
-    )
-    _seed_markdown(document, version, _PROTOCOL_TEXT)
-    interp, interp_version = _make_document("11. Interpellation om Saturnus", "interpellation")
-    _seed_markdown(interp, interp_version, "Interpellation om Saturnus, ställd av Emil Eneblad.")
-    pipeline.extract_decisions(run=pipeline.begin_run("test"), version_ids=[version.id])
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-    pipeline.build_cases()
-
-    res = client.get(reverse("website:case", args=["uppsala-kommun", "KSN-2026-00999"]))
-    assert res.status_code == 200
-    content = res.content.decode()
-    assert "KSN-2026-00999" in content
-    assert "besvara interpellationen med föredragningen" in content
-    assert "§12" in content  # printed agenda number shown per decision entry
-    assert "Röstningar" in content and 'id="vote-' in content
-    assert reverse("website:document-detail", args=[document.pk]) in content
-
-    # dnr normalization: lowercase with odd spacing resolves to the same case
-    res = client.get(reverse("website:case", args=["uppsala-kommun", " ksn-2026-00999 "]))
-    assert res.status_code == 200
-    res = client.get(reverse("website:case", args=["uppsala-kommun", "KSN-0000-00000"]))
-    assert res.status_code == 404
-
-
-def test_case_links_on_agenda_item_document_and_feed_pages(client, listed, source_tree, stored_version):
-    _, _, meeting = source_tree
-    document, version = stored_version
-    document.doc_type = "protokoll"
-    document.save(update_fields=["doc_type"])
-    item = AgendaItem.objects.create(
-        meeting=meeting,
-        agenda_number=12,
-        title="Svar på interpellation om Saturnus från Emil Eneblad (SD)",
-    )
-    _seed_markdown(document, version, _PROTOCOL_TEXT)
-    report, report_version = _make_document(
-        "12. Svar på interpellation om Saturnus från Emil Eneblad (SD)", "arende"
-    )
-    _seed_markdown(report, report_version, "Förslag: besvara interpellationen KSN-2026-00999 med föredragningen.")
-    pipeline.extract_decisions(run=pipeline.begin_run("test"), version_ids=[version.id])
-    pipeline.build_cases()
-    case = Case.objects.get()
-
-    res = client.get(reverse("website:agenda-item", args=[item.pk]))
-    content = res.content.decode()
-    assert "Ärendet:" in content
-    assert case.get_absolute_url() in content
-
-    res = client.get(reverse("website:document-detail", args=[report.pk]))
-    content = res.content.decode()
-    assert "Ärende:" in content
-    assert case.get_absolute_url() in content
-
-    assert case.get_absolute_url() in listed("decisions")
-
-
-def test_same_dnr_in_two_municipalities_is_two_cases(client, listed, source_tree, stored_version):
+def test_same_dnr_in_two_municipalities_is_two_cases(source_tree, stored_version):
     document, version = stored_version
     document.doc_type = "protokoll"
     document.save(update_fields=["doc_type"])
@@ -195,13 +129,3 @@ def test_same_dnr_in_two_municipalities_is_two_cases(client, listed, source_tree
     theirs = Case.objects.get(authority=other, dnr="KSN-2026-00999")
     assert "Saturnus" in ours.title and "cykelbanor" in theirs.title
     assert not ours.case_documents.exists()
-    page = client.get(theirs.get_absolute_url()).content.decode()
-    assert "cykelbanor" in page and "Saturnus" not in page
-    feed = listed("decisions")
-    assert ours.get_absolute_url() in feed and theirs.get_absolute_url() not in feed
-
-
-def test_case_urls_accept_slashes_in_dnr(client, source_tree):
-    authority, _, _ = source_tree
-    case = Case.objects.create(authority=authority, dnr="KS 2025/123", title="Ett ärende")
-    assert client.get(case.get_absolute_url()).status_code == 200

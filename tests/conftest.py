@@ -133,16 +133,3 @@ def seed_command(db):
         call_command("seed_sources", verbosity=0)
 
     return run
-
-
-@pytest.fixture
-def listed(db):
-    """The HTML rows that the public site's list of "votes" or "decisions" gets,
-    optionally of one municipality."""
-    from publishing import rows
-
-    def html(name, authority=""):
-        table = {"votes": rows.vote_rows, "decisions": rows.decision_rows}[name]
-        return "\n".join(row[-1] for row in table() if f",{authority}," in row[5] or not authority)
-
-    return html

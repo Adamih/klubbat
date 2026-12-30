@@ -7,7 +7,6 @@ part-level association can be reintroduced later without re-paying extraction.
 
 from django.db import models
 from django.db.models import Q
-from django.urls import reverse
 
 
 class Authority(models.Model):
@@ -315,10 +314,6 @@ class Case(models.Model):
 
     def __str__(self) -> str:
         return f"{self.dnr} {self.title[:60]}"
-
-    def get_absolute_url(self) -> str:
-        return reverse("website:case", args=[self.authority.slug, self.dnr])
-
 
 class CaseDocument(models.Model):
     """A document that belongs to a case: it mentions the case's dnr."""
