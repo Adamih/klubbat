@@ -80,7 +80,7 @@ function openLocalDatabase(): DatabaseSync {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'fts'").get()) return db;
     db.close();
   }
-  throw new Error("No local database. Run: manage.py preview");
+  throw new Error("No local database. Run: npm run build");
 }
 
 const db = openLocalDatabase();
