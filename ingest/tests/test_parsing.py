@@ -12,11 +12,11 @@ from ingest.adapters.uppsala import (
     parse_meeting_url,
 )
 
-RECON = Path(__file__).resolve().parents[1] / "recon"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 class _FakeFetcher:
-    """Serves saved recon files instead of the network."""
+    """Serves saved pages instead of the network."""
 
     def __init__(self, mapping):
         self.mapping = mapping
@@ -27,7 +27,7 @@ class _FakeFetcher:
         key = next((k for k in self.mapping if k in url), None)
         if key is None:
             raise AssertionError(f"Unexpected URL in test: {url}")
-        path = RECON / self.mapping[key]
+        path = FIXTURES / self.mapping[key]
         from ingest.fetch import FetchResult
 
         return FetchResult(url=url, final_url=url, status_code=200, content=path.read_bytes())

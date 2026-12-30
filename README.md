@@ -10,7 +10,7 @@ dokument. All data är allmänna handlingar.
 Krav: [mise](https://mise.jdx.dev/) (eller [uv](https://docs.astral.sh/uv/)
 direkt med Python 3.14). `mise.toml` pinnar Python och uv. Ingen
 systeminstallation av Tesseract behövs: xberg har Tesseract inbyggt, och
-svenska språkdata ligger projektlokalt i `tessdata/` (tillsammans med
+svenska språkdata ligger projektlokalt i `ingest/tessdata/` (tillsammans med
 `eng`/`osd` och Tesseracts `configs/`), utpekat via `TESSDATA_PREFIX` i koden.
 
 ```bash
@@ -117,6 +117,8 @@ en gång på dem. Den gamla filen sparas i `backups/`.
 | Pipeline | `ingest/pipeline.py` — orkestrering, korta transaktioner, locking, versionering |
 | Parsning (stage C) | `ingest/protocols.py` väljer parser per kommun: `ingest/votes.py` + `ingest/decisions.py` (Uppsala, grammatik över plattad markdown) eller `ingest/stockholm.py` (rubrikstyrd); `ingest/agenda_links.py` — kopplar beslut och röstningar till mötets ärendepunkter via titlar; `ingest/cases.py` — ärendestygning via diarienummer |
 | Kommandon | `ingest/__main__.py` |
+| Tester | `ingest/tests/` (sparade källsidor i `fixtures/`) och `site/test/` |
+| Utvärderingar | `ingest/evaluation/` (ämnesklassificering) och `site/test/evaluate.ts` (sök) |
 | Sidor | `site/src/templates/` (Hono `html`), `site/src/data/` (frågor mot databasen), `site/static/` (stilar och skript) |
 | Bygge och publicering | `site/src/build/` — sidor, databas för Cloudflare, gränser, uppladdning, kontroll |
 | Sök och listor | `site/src/worker/` — FTS5 per dokument (`site/schema.sql`; unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `forms.ts`, sidreferens per träff |
@@ -181,7 +183,7 @@ Completions-API (t.ex. OpenRouter: bas-URL `https://openrouter.ai/api/v1`).
 - Uppsalas äldre arkiv (2003–2010, aldrehandlingar.uppsala.se) ingår inte.
 - Sökningen hittar böjningsformer (`detaljplan` → `detaljplanen`,
   `detaljplaner`) men inte sammansättningar; använd `detaljplan*` för dem.
-  Citerade fraser matchas exakt. Mätning: `docs/search_evaluation.md`.
+  Citerade fraser matchas exakt. Mätning: `site/test/search_evaluation.md`.
 - Stavningsfel-tolerans och semantisk sökning ingår inte.
 - Sidreferenser är återinförda: röstningar/beslut får "Visa i text (s. N)"
   och sökträffar visar sidnummer, via textmatchning mot IR-sidocachens

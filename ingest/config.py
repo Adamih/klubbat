@@ -23,4 +23,4 @@ BACKFILL_YEAR = int(os.environ.get("BACKFILL_YEAR", "2025"))
 RECENT_WINDOW_DAYS = int(os.environ.get("RECENT_WINDOW_DAYS", "60"))
 
 # Tesseract's language data, used by xberg for scanned pages.
-TESSDATA_PREFIX = str(BASE_DIR / "tessdata")
+TESSDATA_PREFIX = str(Path(__file__).resolve().parent / "tessdata")

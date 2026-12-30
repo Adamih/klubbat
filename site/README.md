@@ -51,5 +51,5 @@ gratisplanen. Gränserna står i `src/build/limits.ts`.
 npm run types                  # typer
 npm test                       # kör bygget och Workern mot små databaser i minnet
 npm run check [-- URL]         # jämför en webbplats i drift med senaste bygget
-npm run --silent evaluate > ../docs/search_evaluation.md   # hur väl ordformerna träffar (kräver ett bygge)
+npm run --silent evaluate > test/search_evaluation.md   # hur väl ordformerna träffar (kräver ett bygge)
 ```

@@ -5,7 +5,7 @@
 // (compounds do not count). A document is relevant when it contains any of them.
 //
 // Uses the local copy of the site's database, which `npm run dev` fills:
-//   npm run --silent evaluate > ../docs/search_evaluation.md
+//   npm run --silent evaluate > test/search_evaluation.md
 import { globSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { wordForms } from "../src/worker/forms.ts";

@@ -2,15 +2,15 @@
 
 Two steps:
 
-1.  .venv/bin/python docs/classification_evaluation.py sample
+1.  .venv/bin/python -m ingest.evaluation.classification_evaluation sample
     Picks a stratified, reproducible sample of tagged targets (per topic: the
     lowest-confidence items plus random ones) and writes
-    docs/classification_sample.json for review.
+    ingest/evaluation/classification_sample.json for review.
 
-2.  .venv/bin/python docs/classification_evaluation.py report
-    Reads docs/classification_review.json (verdicts: correct/wrong/uncertain,
+2.  .venv/bin/python -m ingest.evaluation.classification_evaluation report
+    Reads ingest/evaluation/classification_review.json (verdicts: correct/wrong/uncertain,
     with the suggested topic for wrong ones) and writes
-    docs/classification_evaluation.md with overall and per-topic precision,
+    ingest/evaluation/classification_evaluation.md with overall and per-topic precision,
     confusion pairs, and confidence calibration.
 """
 
@@ -20,13 +20,11 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 from ingest.db import connect
 
-DOCS = Path(__file__).resolve().parent
-SAMPLE_PATH = DOCS / "classification_sample.json"
-REVIEW_PATH = DOCS / "classification_review.json"
+FOLDER = Path(__file__).resolve().parent
+SAMPLE_PATH = FOLDER / "classification_sample.json"
+REVIEW_PATH = FOLDER / "classification_review.json"
 
 TEXT_CAP = 400
 PER_TOPIC = 5  # 2 lowest-confidence + 3 random
@@ -153,7 +151,7 @@ def report() -> None:
     if missing:
         lines += ["", f"*(ej granskade: {len(missing)})*"]
 
-    out = DOCS / "classification_evaluation.md"
+    out = FOLDER / "classification_evaluation.md"
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {out.name}: precision={precision:.0%} ({len(correct)}/{n_scored}), "
           f"wrong={len(wrong)}, uncertain={len(uncertain)}, unreviewed={len(missing)}")
