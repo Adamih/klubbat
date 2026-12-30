@@ -5,8 +5,8 @@ __pycache__/
 .pytest_cache/
 
 # Runtime data: database, original documents, snapshots, derived artifacts, logs
-data/
-backups/
+/data/
+/backups/
 
 # Local environment
 .env
