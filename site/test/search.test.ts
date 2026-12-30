@@ -53,6 +53,7 @@ test("titles weigh more than text", async () => {
   site.addDocument(1, "badhus och annat");
   site.addDocument(2, "något helt annat här", { title: "Motion om badhus" });
   assert.deepEqual(hits(await site.get("/", { q: "badhus" })), [2, 1]);
+  assert.match(await site.get("/", { q: "motion" }), />1 träff i dokument/);
 });
 
 test("a hit links to its page in the municipality's PDF", async () => {
@@ -70,7 +71,7 @@ test("results are paged, and links keep the search", async () => {
   const pages = await Promise.all([1, 2, 3].map((sida) => site.get("/", { q: "budget", typ: "protokoll", sida })));
   assert.deepEqual(pages.map((html) => hits(html).length), [20, 20, 5]);
   assert.equal(new Set(pages.flatMap(hits)).size, 45);
-  assert.match(pages[1], /45 träff\(i\)ar i dokument — sida 2 av 3/);
+  assert.match(pages[1], /45 träffar i dokument — sida 2 av 3/);
   assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=1" rel="prev">Föregående/);
   assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=3" rel="next">Nästa/);
   assert.match(pages[1], /<nav class="pagination" aria-label="Sidor">/);

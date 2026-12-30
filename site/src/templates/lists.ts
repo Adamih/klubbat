@@ -183,7 +183,7 @@ const searchHit = (hit: Hit) => html`
 function searchResults(result: SearchResult) {
   if ("notice" in result) return html`<p class="notice">${result.notice}</p>`;
   const { hits, total, paging } = result;
-  return html`<p class="result-meta">${total} träff(i)ar i dokument — sida ${paging.page} av ${paging.pageCount}</p>
+  return html`<p class="result-meta">${total} ${total === 1 ? "träff" : "träffar"} i dokument — sida ${paging.page} av ${paging.pageCount}</p>
   <ol class="results">${hits.map(searchHit)}
   </ol>
   ${pagination(paging)}`;
