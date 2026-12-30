@@ -1,16 +1,15 @@
-"""Checking links to the municipalities' PDFs (ingestion/links.py)."""
+"""Checking links to the municipalities' PDFs (ingest/links.py)."""
 
 import httpx
 import pytest
-from django.core.management import CommandError, call_command
 
-from core.models import Document, DocumentVersion
-from ingestion import links
+from ingest import config, links
+from ingest.__main__ import main
 
 
-def test_problems_are_reported(monkeypatch, settings):
+def test_problems_are_reported(monkeypatch):
     monkeypatch.setattr(links, "PAUSE_SECONDS", 0)
-    settings.RETRY_BACKOFF_SECONDS = 0
+    monkeypatch.setattr(config, "RETRY_BACKOFF_SECONDS", 0)
     calls = []
 
     def answer(request):
@@ -43,20 +42,16 @@ def test_nothing_to_check():
     assert links.check_all([]) == []
 
 
-@pytest.mark.django_db
-def test_command_checks_current_versions(monkeypatch, capsys):
-    document = Document.objects.create(title="Protokoll", primary_source_url="https://a.se/1")
-    for name, size in (("old", 1), ("new", 2)):
-        document.current_version = DocumentVersion.objects.create(
-            document=document, original_url=f"https://a.se/{name}", sha256=name, size_bytes=size
-        )
-    document.save()
+def test_command_checks_current_versions(data, monkeypatch, capsys):
+    document, _ = data.add_document("protokoll", "Protokoll")
+    new = data.add("core_documentversion", document_id=document, original_url="https://a.se/new", size_bytes=2)
+    data.set("core_document", document, current_version_id=new)
     checked = []
     monkeypatch.setattr(links, "check_all", lambda found: checked.extend(found) or [])
-    call_command("check_links")
+    main(["check_links"])
     assert checked == [("https://a.se/new", 2)]
     assert "All 1 links work" in capsys.readouterr().out
 
     monkeypatch.setattr(links, "check_all", lambda found: [("https://a.se/new", "status 404")])
-    with pytest.raises(CommandError, match="1 of 1"):
-        call_command("check_links", "--sample", "5")
+    with pytest.raises(SystemExit, match="1 of 1"):
+        main(["check_links", "--sample", "5"])

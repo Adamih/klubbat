@@ -1,37 +1,27 @@
-"""Shared fixtures: a small synthetic meeting + document with a real tiny PDF."""
+"""Shared fixtures: a database with one meeting, and a small real PDF."""
 
 import hashlib
-import logging
-from logging.handlers import RotatingFileHandler
-from pathlib import Path
 
 import pytest
-from django.core.management import call_command
 
-from core.models import Authority, Body, Document, DocumentAssociation, DocumentVersion, Meeting
-
-FIXTURES = Path(__file__).parent / "fixtures"
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _no_file_logging():
-    """Keep test output out of the real data/logs/app.log."""
-    root = logging.getLogger()
-    for handler in [h for h in root.handlers if isinstance(h, RotatingFileHandler)]:
-        root.removeHandler(handler)
+from ingest import config, pipeline
+from ingest.db import connect, insert
 
 
 @pytest.fixture(autouse=True)
-def _isolated_data_dirs(settings, monkeypatch, tmp_path):
+def _isolated_data(monkeypatch, tmp_path):
     """Point every storage path at a per-test directory, never the real data/."""
-    from ingestion import pipeline
-
     data = tmp_path / "data"
-    settings.DATA_DIR = data
-    settings.ORIGINALS_DIR = data / "originals"
-    settings.SNAPSHOTS_DIR = data / "snapshots"
-    settings.DERIVED_DIR = data / "derived"
-    monkeypatch.setattr(pipeline, "LOCK_PATH", data / "ingestion.lock")
+    for name, path in {
+        "DATA_DIR": data,
+        "DATABASE": data / "db.sqlite3",
+        "ORIGINALS_DIR": data / "originals",
+        "SNAPSHOTS_DIR": data / "snapshots",
+        "DERIVED_DIR": data / "derived",
+        "LOG_DIR": data / "logs",
+        "LOCK_PATH": data / "ingestion.lock",
+    }.items():
+        monkeypatch.setattr(config, name, path)
 
 
 def _make_pdf_bytes() -> bytes:
@@ -69,67 +59,75 @@ def _make_pdf_bytes() -> bytes:
 
 
 @pytest.fixture
-def source_tree(db):
-    """Uppsala authority + body + one meeting, seeded."""
-    authority = Authority.objects.create(slug="uppsala-kommun", name="Uppsala kommun", kind="municipality")
-    body = Body.objects.create(
-        authority=authority,
-        slug="kommunfullmaktige",
-        name="Kommunfullmäktige",
-        source_url="https://uppsala.se/kommun-och-politik/organisation/ledning/kommunfullmaktige/",
-    )
-    meeting = Meeting.objects.create(
-        body=body,
-        date="2025-01-27",
-        title="Kommunfullmäktige 27 januari",
-        source_url="https://uppsala.se/kommun-och-politik/organisation/ledning/kommunfullmaktige/moten/2025/27-januari/",
-    )
-    return authority, body, meeting
-
-
-@pytest.fixture
 def pdf_bytes():
     return _make_pdf_bytes()
 
 
-@pytest.fixture
-def stored_version(source_tree, pdf_bytes, settings):
-    """A DocumentVersion with real bytes stored under ORIGINALS_DIR."""
-    _, _, meeting = source_tree
-    content = pdf_bytes
-    sha = hashlib.sha256(content).hexdigest()
-    stored = f"{sha[:2]}/{sha}.pdf"
-    destination = settings.ORIGINALS_DIR / stored
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(content)
+class Data:
+    """The test's database, with a meeting of Uppsala's council."""
 
-    document = Document.objects.create(
-        title="Ärende 20: Detaljplan för kollektivtrafik",
-        doc_type="arende",
-        primary_source_url="https://uppsala.se/contentassets/abc/testarende.pdf",
-        current_version=None,
-    )
-    DocumentAssociation.objects.create(
-        document=document,
-        meeting=meeting,
-        source_context="meeting page: ärenden",
-    )
-    version = DocumentVersion.objects.create(
-        document=document,
-        sha256=sha,
-        original_url=document.primary_source_url,
-        stored_path=stored,
-        size_bytes=len(content),
-        processing_status=DocumentVersion.Status.PENDING,
-    )
-    document.current_version = version
-    document.save(update_fields=["current_version"])
+    def __init__(self):
+        self.db = connect()
+        self.authority = self.add("core_authority", slug="uppsala-kommun", name="Uppsala kommun", kind="municipality")
+        self.body = self.add("core_body", authority_id=self.authority, slug="kommunfullmaktige", name="Kommunfullmäktige")
+        self.meeting = self.add_meeting(self.body, "2025-01-27")
+        self.run = pipeline.begin_run(self.db, "test")
+
+    def add(self, table, **values):
+        return insert(self.db, table, **values)
+
+    def rows(self, sql, *values):
+        """Rows as tuples; just the values when there is one column."""
+        rows = [tuple(row) for row in self.db.execute(sql, values)]
+        return [row[0] for row in rows] if rows and len(rows[0]) == 1 else rows
+
+    def one(self, sql, *values):
+        [row] = self.rows(sql, *values)
+        return row
+
+    def count(self, table):
+        return self.one(f"SELECT COUNT(*) FROM {table}")
+
+    def set(self, table, row_id, **values):
+        changes = ", ".join(f"{name} = ?" for name in values)
+        self.db.execute(f"UPDATE {table} SET {changes} WHERE id = ?", (*values.values(), row_id))
+
+    def add_meeting(self, body, date):
+        url = f"https://uppsala.se/moten/{body}/{date}/"
+        return self.add("core_meeting", body_id=body, date=date, title=f"Möte {date}", source_url=url)
+
+    def add_item(self, number, title, meeting=None):
+        return self.add("core_agendaitem", meeting_id=meeting or self.meeting, agenda_number=number, title=title)
+
+    def add_document(self, doc_type, title, text="", *, page=None, meeting=None, item=None):
+        """A document whose text is extracted, and printed on one page. Returns (document, version)."""
+        url = f"https://uppsala.se/contentassets/{self.count('core_document')}.pdf"
+        document = self.add("core_document", title=title, doc_type=doc_type, primary_source_url=url)
+        version = self.add(
+            "core_documentversion", document_id=document, original_url=url, processing_status="processed", markdown=text
+        )
+        self.set("core_document", document, current_version_id=version)
+        self.add("core_documentassociation", document_id=document, meeting_id=meeting or self.meeting, agenda_item_id=item)
+        if page:
+            self.add("core_documentpage", document_version_id=version, number=page, text=text)
+        return document, version
+
+
+@pytest.fixture
+def data():
+    data = Data()
+    yield data
+    data.db.close()
+
+
+@pytest.fixture
+def stored(data, pdf_bytes):
+    """A document with a stored PDF that waits to be processed: (document, version)."""
+    sha = hashlib.sha256(pdf_bytes).hexdigest()
+    path = f"{sha[:2]}/{sha}.pdf"
+    file = config.ORIGINALS_DIR / path
+    file.parent.mkdir(parents=True)
+    file.write_bytes(pdf_bytes)
+    document, version = data.add_document("arende", "Ärende 20: Detaljplan för kollektivtrafik")
+    data.set("core_documentversion", version, sha256=sha, stored_path=path, size_bytes=len(pdf_bytes), processing_status="pending")
     return document, version
-
-
-@pytest.fixture
-def seed_command(db):
-    def run():
-        call_command("seed_sources", verbosity=0)
-
-    return run

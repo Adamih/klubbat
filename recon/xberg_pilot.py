@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import xberg
-from core.dnrs import DNR_RE, normalize_dnr
+from ingest.dnrs import DNR_RE, normalize_dnr
 
 BASE = Path(__file__).resolve().parent.parent
 DB = BASE / "data" / "db.sqlite3"

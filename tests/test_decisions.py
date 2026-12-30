@@ -1,18 +1,8 @@
-"""Decision extraction (stage C): parser, pipeline wiring, and decision UI."""
+"""Decision extraction (stage C): the parser, and storing what it finds."""
 
 import pytest
 
-from core.models import AgendaItem, Decision, DocumentVersion
-from ingestion import decisions, pipeline
-
-pytestmark = pytest.mark.django_db
-
-
-JA_LIST = (
-    "Ja-röst avger:\n"
-    "Erik Pelling (S), Eva Christiernin (S), Caitlin Mc Evoy (S), Therez Almerfors (M)."
-)
-NEJ_LIST = "Nej-röster avger:\nSofia Andersson (M) och Marta Obminska (M)."
+from ingest import decisions, pipeline
 
 
 def test_parse_decision_blocks():
@@ -83,10 +73,7 @@ def test_paragraph_signs_in_titles():
     ]
 
 
-def test_repeated_wording_gets_its_own_page(stored_version):
-    from core.models import DocumentPage
-
-    document, version = stored_version
+def test_repeated_wording_gets_its_own_page(data):
     body = "Beslut Kommunfullmäktige beslutar 1. att avslå motionen."
     pages = {
         4: f"§ 7 Svar på motion om bänkar {body}",
@@ -95,12 +82,11 @@ def test_repeated_wording_gets_its_own_page(stored_version):
         10: body,
         12: f"§ 10 Svar på motion om broar {body}",
     }
-    _seed_protocol(document, version, " ".join(pages.values()))
-    DocumentPage.objects.filter(document_version=version).delete()
+    _, version = data.add_document("protokoll", "Protokoll", " ".join(pages.values()))
     for number, text in pages.items():
-        DocumentPage.objects.create(document_version=version, number=number, text=text)
-    pipeline.extract_decisions(run=pipeline.begin_run("test"))
-    found = dict(Decision.objects.values_list("printed_agenda_number", "page"))
+        data.add("core_documentpage", document_version_id=version, number=number, text=text)
+    pipeline.extract_decisions(data.db, run=data.run)
+    found = dict(data.rows("SELECT printed_agenda_number, page FROM core_decision"))
     assert found == {7: 4, 8: 6, 9: 10, 10: 12}
 
 
@@ -108,55 +94,41 @@ def test_parse_markdown_without_headings():
     assert decisions.parse_markdown("Inga beslut här.") == []
 
 
-def _seed_protocol(document, version, text):
-    from core.models import DocumentPage
-
-    document.doc_type = "protokoll"
-    document.save(update_fields=["doc_type"])
-    version.processing_status = DocumentVersion.Status.PROCESSED
-    version.markdown = text
-    version.save(update_fields=["processing_status", "markdown"])
-    DocumentPage.objects.filter(document_version=version).delete()
-    DocumentPage.objects.create(document_version=version, number=12, text=text)
-
-
-def test_extract_decisions_pipeline_and_idempotency(stored_version):
-    document, version = stored_version
+def test_extract_decisions_pipeline_and_idempotency(data):
     text = (
         "§ 3 Svar på motion om utredning KSN-2026-00123 Beslut Kommunfullmäktige beslutar "
         "1. att besvara motionen med föredragningen i ärendet. Ärendet Motionen yrkar. "
         "Beslutsgång Ordföranden finner att det finns ett förslag till beslut."
     )
-    _seed_protocol(document, version, text)
-    run = pipeline.begin_run("test")
-    stats = pipeline.extract_decisions(run=run)
-    assert stats["versions"] == 1 and stats["decisions"] == 1
-    decision = Decision.objects.get()
-    assert decision.printed_agenda_number == 3
-    assert decision.printed_dnr == "KSN-2026-00123"
-    assert decision.outcome == "besvarad"
-    version.refresh_from_db()
-    assert version.decision_parser_version == decisions.DECISION_PARSER_VERSION
+    data.add_document("protokoll", "Protokoll", text, page=12)
+    stats = pipeline.extract_decisions(data.db, run=data.run)
+    assert stats == {"versions": 1, "decisions": 1, "failures": 0}
+    found = data.one("SELECT printed_agenda_number, printed_dnr, outcome, page FROM core_decision")
+    assert found == (3, "KSN-2026-00123", "besvarad", 12)
+    assert data.one("SELECT decision_parser_version FROM core_documentversion") == decisions.DECISION_PARSER_VERSION
 
-    stats2 = pipeline.extract_decisions(run=pipeline.begin_run("test"))
-    assert stats2["versions"] == 0 and Decision.objects.count() == 1
-    stats3 = pipeline.extract_decisions(run=pipeline.begin_run("test"), force=True)
-    assert stats3["decisions"] == 1 and Decision.objects.count() == 1
+    assert pipeline.extract_decisions(data.db, run=data.run)["versions"] == 0
+    assert pipeline.extract_decisions(data.db, run=data.run, force=True)["decisions"] == 1
+    assert data.count("core_decision") == 1
 
 
-def test_extract_decisions_skips_non_protocol_documents(stored_version):
+def test_one_unreadable_protocol_does_not_stop_the_others(data, monkeypatch):
+    versions = [data.add_document("protokoll", f"Protokoll {n}", f"text {n}")[1] for n in (1, 2)]
+    parser = pipeline.protocols.ProtocolParser(lambda text: 1 / 0 if text == "text 1" else [], "ny", lambda text: [], "ny")
+    monkeypatch.setattr(pipeline.protocols, "parser_for", lambda slug: parser)
+    assert pipeline.extract_decisions(data.db, run=data.run) == {"versions": 1, "decisions": 0, "failures": 1}
+    assert data.run.failures == 1
+    assert data.rows("SELECT id, decision_parser_version FROM core_documentversion") == [(versions[0], None), (versions[1], "ny")]
+
+
+def test_extract_decisions_skips_non_protocol_documents(data):
     """Committee reports print the same §-headings, but as proposals — the
     decision pipeline covers protocols only."""
-    document, version = stored_version
-    _seed_protocol(
-        document,
-        version,
+    text = (
         "§ 3 Förslag till beslut Beslut Kommunstyrelsen föreslår kommunfullmäktige besluta "
         "1. att besvara motionen med föredragningen. Beslutsgång Ordföranden finner att det "
-        "finns ett förslag till beslut.",
+        "finns ett förslag till beslut."
     )
-    document.doc_type = "arende"
-    document.save(update_fields=["doc_type"])
-    stats = pipeline.extract_decisions(run=pipeline.begin_run("test"), force=True)
-    assert stats["versions"] == 0 and stats["decisions"] == 0
-    assert Decision.objects.count() == 0
+    data.add_document("arende", "Ärende", text)
+    assert pipeline.extract_decisions(data.db, run=data.run, force=True)["versions"] == 0
+    assert data.count("core_decision") == 0

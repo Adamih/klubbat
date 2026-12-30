@@ -4,9 +4,8 @@ import datetime
 from pathlib import Path
 
 import pytest
-from django.test import override_settings
 
-from ingestion.adapters.uppsala import (
+from ingest.adapters.uppsala import (
     UppsalaAdapter,
     classify_document,
     normalize_url,
@@ -29,7 +28,7 @@ class _FakeFetcher:
         if key is None:
             raise AssertionError(f"Unexpected URL in test: {url}")
         path = RECON / self.mapping[key]
-        from ingestion.fetch import FetchResult
+        from ingest.fetch import FetchResult
 
         return FetchResult(url=url, final_url=url, status_code=200, content=path.read_bytes())
 
@@ -68,7 +67,6 @@ def test_classify_documents(title, expected):
     assert doc_type == expected
 
 
-@override_settings()
 def test_meeting_page_parsing():
     adapter = UppsalaAdapter(_FakeFetcher({"27-januari": "mote-2025-01-27.html"}))
     snapshot = adapter.fetch_meeting(

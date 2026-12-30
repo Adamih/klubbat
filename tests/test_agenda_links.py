@@ -2,9 +2,8 @@
 
 import pytest
 
-from core.models import AgendaItem, Decision, Vote
-from ingestion import pipeline
-from ingestion.agenda_links import link_agenda_items, match_titles
+from ingest import pipeline
+from ingest.agenda_links import link_agenda_items, match_titles
 
 
 def _match(decisions, items):
@@ -85,31 +84,22 @@ PROTOCOL = (
 
 
 @pytest.fixture
-def parsed_protocol(source_tree, stored_version):
+def parsed_protocol(data):
     """A protocol whose § 62 is the meeting's agenda item 10, not item 62."""
-    _, _, meeting = source_tree
-    document, version = stored_version
-    right = AgendaItem.objects.create(meeting=meeting, agenda_number=10, title="Svar på motion om badhus")
-    wrong = AgendaItem.objects.create(meeting=meeting, agenda_number=62, title="Landsbygdsprogram")
-    document.doc_type = "protokoll"
-    document.save(update_fields=["doc_type"])
-    version.processing_status = "processed"
-    version.markdown = PROTOCOL
-    version.save(update_fields=["processing_status", "markdown"])
-    pipeline.extract_votes(run=pipeline.begin_run("test"))
-    pipeline.extract_decisions(run=pipeline.begin_run("test"))
-    return meeting, right, wrong
+    right = data.add_item(10, "Svar på motion om badhus")
+    data.add_item(62, "Landsbygdsprogram")
+    data.add_document("protokoll", "Protokoll", PROTOCOL)
+    pipeline.extract_votes(data.db, run=data.run)
+    pipeline.extract_decisions(data.db, run=data.run)
+    return right
 
 
-@pytest.mark.django_db
-def test_links_survive_reparsing_and_follow_agenda_changes(parsed_protocol):
-    _, right, _ = parsed_protocol
-    pipeline.extract_decisions(run=pipeline.begin_run("test"), force=True)
-    assert Vote.objects.get().decision == Decision.objects.get()
-    assert Decision.objects.get().agenda_item == right
+def test_links_follow_the_title_and_survive_reparsing(data, parsed_protocol):
+    links = "SELECT d.agenda_item_id, v.agenda_item_id, v.decision_id = d.id FROM core_decision d, core_vote v"
+    assert data.one(links) == (parsed_protocol, parsed_protocol, 1)
+    pipeline.extract_decisions(data.db, run=data.run, force=True)
+    assert data.one(links) == (parsed_protocol, parsed_protocol, 1)
 
-    right.title = "Något helt annat"
-    right.save(update_fields=["title"])
-    link_agenda_items()
-    assert Decision.objects.get().agenda_item is None
-    assert Vote.objects.get().agenda_item is None
+    data.set("core_agendaitem", parsed_protocol, title="Något helt annat")
+    link_agenda_items(data.db)
+    assert data.one(links) == (None, None, 1)

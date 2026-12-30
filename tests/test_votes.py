@@ -1,11 +1,8 @@
-"""Vote extraction (stage C): parser, pipeline wiring, and document page UI."""
+"""Vote extraction (stage C): the parser, and storing what it finds."""
 
 import pytest
 
-from core.models import AgendaItem, DocumentAssociation, DocumentVersion, Vote, VoteRecord
-from ingestion import pipeline, votes
-
-pytestmark = pytest.mark.django_db
+from ingest import pipeline, votes
 
 
 JA_LIST = (
@@ -156,15 +153,13 @@ def test_long_list_missing_one_name_is_the_same_vote():
     assert (vote.tally_yes, len(vote.records), vote.records_match_tally) == (21, 21, False)
 
 
-def test_votes_quoted_in_other_documents_are_not_stored(stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
-    pipeline.extract_votes(run=pipeline.begin_run("test"))
-    assert Vote.objects.count() == 1
-    document.doc_type = "arende"
-    document.save(update_fields=["doc_type"])
-    pipeline.extract_votes(run=pipeline.begin_run("test"), force=True)
-    assert Vote.objects.count() == 0
+def test_votes_quoted_in_other_documents_are_not_stored(data):
+    document, _ = data.add_document("protokoll", "Protokoll", f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
+    pipeline.extract_votes(data.db, run=data.run)
+    assert data.count("core_vote") == 1
+    data.set("core_document", document, doc_type="arende")
+    pipeline.extract_votes(data.db, run=data.run, force=True)
+    assert data.count("core_vote") == data.count("core_voterecord") == 0
 
 
 def test_multiple_blocks_and_standalone_between():
@@ -269,66 +264,33 @@ def test_reservations_and_yttranden_parsed():
     assert reservations[2].text.startswith("Lina Hamberg (UP) inkommer")
 
 
-def test_printed_agenda_item_captured_from_heading(stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(
-        document,
-        version,
+def test_printed_agenda_item_captured_from_heading(data):
+    text = (
         "§ 18 Svar på motion om att utreda en breddning av Kungsängsbron från Therez Almerfors (M) "
         "KSN-2024-03238 Beslut Kommunfullmäktige beslutar att bifalla kommunstyrelsens förslag.\n"
         "Omröstning begärs och genomförs.\n"
         "Med 6 ja-röster mot 2 nej-röster finner ordföranden att kommunfullmäktige beslutar att "
         "bifalla kommunstyrelsens förslag.\n"
-        f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}",
-        page_number=39,
+        f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}"
     )
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-
-    vote = Vote.objects.get()
-    assert vote.printed_agenda_number == 18
-    assert vote.vote_type == "bifall"
-    assert "Kungsängsbron" in vote.agenda_title
-    assert vote.decision_text == "bifalla kommunstyrelsens förslag"
-    assert vote.page == 39  # result sentence located on the seeded page
-
-
-def _processed_version(stored_version):
-    document, version = stored_version
-    document.doc_type = "protokoll"
-    document.save(update_fields=["doc_type"])
-    version.processing_status = DocumentVersion.Status.PROCESSED
-    version.save(update_fields=["processing_status"])
-    return document, version
+    data.add_document("protokoll", "Protokoll", text, page=39)
+    pipeline.extract_votes(data.db, run=data.run)
+    number, title, *rest = data.one(
+        "SELECT printed_agenda_number, agenda_title, vote_type, decision_text, page, tally_yes, tally_no, records_match_tally FROM core_vote"
+    )
+    assert number == 18 and "Kungsängsbron" in title
+    assert rest == ["bifall", "bifalla kommunstyrelsens förslag", 39, 6, 2, 1]  # found on the page
 
 
-def _seed_markdown(document, version, text, page_number=3):
-    from core.models import DocumentPage
+def test_extract_votes_pipeline_and_idempotency(data):
+    reservation = "Reservation\nLedamöter för (M) reserverar sig mot beslutet."
+    data.add_document("protokoll", "Protokoll", f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}\n{reservation}")
+    first = {"versions": 1, "votes": 1, "records": 8, "failures": 0}
+    assert pipeline.extract_votes(data.db, run=data.run) == first
+    assert data.one("SELECT vote_parser_version FROM core_documentversion") == votes.VOTE_PARSER_VERSION
+    assert data.rows("SELECT member_name, party_code, stance FROM core_voterecord ORDER BY position")[0] == ("Erik Pelling", "S", "ja")
 
-    version.markdown = text
-    version.save(update_fields=["markdown"])
-    DocumentPage.objects.filter(document_version=version).delete()
-    DocumentPage.objects.create(document_version=version, number=page_number, text=text)
-
-
-def test_extract_votes_pipeline_and_idempotency(stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
-    run = pipeline.begin_run("test")
-    stats = pipeline.extract_votes(run=run)
-    assert stats["versions"] == 1
-    assert stats["votes"] == 1
-    assert stats["records"] == 8
-    version.refresh_from_db()
-    assert version.vote_parser_version == votes.VOTE_PARSER_VERSION
-
-    # Stamped versions are skipped; re-running creates nothing new.
-    stats2 = pipeline.extract_votes(run=pipeline.begin_run("test"))
-    assert stats2["versions"] == 0
-    assert Vote.objects.count() == 1
-    assert VoteRecord.objects.count() == 8
-
-    # --force replaces rows instead of duplicating them.
-    stats3 = pipeline.extract_votes(run=pipeline.begin_run("test"), force=True)
-    assert stats3["votes"] == 1
-    assert Vote.objects.count() == 1
-    assert VoteRecord.objects.count() == 8
+    # Stamped versions are skipped; --force replaces rows instead of duplicating them.
+    assert pipeline.extract_votes(data.db, run=data.run)["versions"] == 0
+    assert pipeline.extract_votes(data.db, run=data.run, force=True) == first
+    assert (data.count("core_vote"), data.count("core_voterecord")) == (1, 8)

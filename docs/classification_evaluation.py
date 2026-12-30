@@ -2,12 +2,12 @@
 
 Two steps:
 
-1.  uv run python docs/classification_evaluation.py sample
+1.  .venv/bin/python docs/classification_evaluation.py sample
     Picks a stratified, reproducible sample of tagged targets (per topic: the
     lowest-confidence items plus random ones) and writes
     docs/classification_sample.json for review.
 
-2.  uv run python docs/classification_evaluation.py report
+2.  .venv/bin/python docs/classification_evaluation.py report
     Reads docs/classification_review.json (verdicts: correct/wrong/uncertain,
     with the suggested topic for wrong ones) and writes
     docs/classification_evaluation.md with overall and per-topic precision,
@@ -22,15 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import os
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
-
-import django
-
-django.setup()
-
-from core.models import Tag
+from ingest.db import connect
 
 DOCS = Path(__file__).resolve().parent
 SAMPLE_PATH = DOCS / "classification_sample.json"
@@ -41,30 +33,29 @@ PER_TOPIC = 5  # 2 lowest-confidence + 3 random
 SEED = 2026
 
 
-def _target(tag: Tag) -> dict:
-    if tag.decision is not None:
-        return {
-            "key": f"decision:{tag.decision_id}",
-            "kind": "decision",
-            "topic": tag.topic.slug,
-            "confidence": round(tag.confidence, 2),
-            "title": tag.decision.printed_agenda_title,
-            "text": (tag.decision.decision_text or "")[:TEXT_CAP],
-        }
-    version = tag.document.current_version
-    return {
-        "key": f"document:{tag.document_id}",
-        "kind": "document",
-        "topic": tag.topic.slug,
-        "confidence": round(tag.confidence, 2),
-        "title": tag.document.title,
-        "text": (version.markdown if version else "")[:TEXT_CAP],
-    }
+TAGGED = f"""
+    SELECT t.confidence, p.slug AS topic, iif(t.decision_id, 'decision', 'document') AS kind,
+      coalesce(t.decision_id, t.document_id) AS id, coalesce(e.printed_agenda_title, d.title) AS title,
+      substr(coalesce(e.decision_text, v.markdown, ''), 1, {TEXT_CAP}) AS text
+    FROM core_tag t JOIN core_topic p ON p.id = t.topic_id
+    LEFT JOIN core_decision e ON e.id = t.decision_id
+    LEFT JOIN core_document d ON d.id = t.document_id
+    LEFT JOIN core_documentversion v ON v.id = d.current_version_id
+    ORDER BY t.id"""
 
 
 def sample() -> None:
-    tagged = list(Tag.objects.select_related("topic", "decision", "document", "document__current_version"))
-    targets = [_target(tag) for tag in tagged]
+    targets = [
+        {
+            "key": f"{row['kind']}:{row['id']}",
+            "kind": row["kind"],
+            "topic": row["topic"],
+            "confidence": round(row["confidence"], 2),
+            "title": row["title"],
+            "text": row["text"],
+        }
+        for row in connect().execute(TAGGED)
+    ]
     by_topic: dict[str, list[dict]] = defaultdict(list)
     for target in targets:
         by_topic[target["topic"]].append(target)

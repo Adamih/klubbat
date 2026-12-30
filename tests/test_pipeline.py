@@ -1,18 +1,18 @@
-"""Pipeline tests: IR extraction, idempotency, versioning, FTS sync."""
+"""The pipeline: extraction, downloads, versions and runs."""
 
-import hashlib
+import datetime
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
-from django.utils import timezone
 
-from core.models import Document, DocumentPage, DocumentVersion, IngestionRun
-from ingestion import pipeline
-from ingestion.ir import IR_VERSION, _clean_markdown
-from ingestion.management.commands.discover_meetings import _summary
+from ingest import config, pipeline
+from ingest.adapters.base import AgendaItemRef, DocumentRef, MeetingSnapshot
+from ingest.fetch import FetchError
+from ingest.ir import IR_VERSION, _clean_markdown
+from ingest.textmatch import find_page
 
-
-pytestmark = pytest.mark.django_db
+VERSION = "SELECT processing_status, processing_error, markdown FROM core_documentversion WHERE id = ?"
 
 
 def test_clean_markdown_strips_xberg_annotations():
@@ -26,184 +26,178 @@ def test_clean_markdown_strips_xberg_annotations():
     assert "Plats och tid\nStadshuset, klockan 13:15." in clean
 
 
-def test_extraction_stores_markdown(stored_version):
-    document, version = stored_version
-    run = pipeline.begin_run("test")
-    pipeline.process_versions(run=run, version_ids=[version.id])
-    version.refresh_from_db()
-    assert version.processing_status == DocumentVersion.Status.PROCESSED
-    assert version.markdown.strip()
-    assert version.ir_version == IR_VERSION
-    assert "Spårvägen" in version.markdown  # Swedish diacritics survive extraction
+def test_extraction_stores_text_and_pages(data, stored):
+    _, version = stored
+    pipeline.process_versions(data.db, run=data.run)
+    status, error, markdown = data.one(VERSION, version)
+    assert (status, error) == ("processed", "")
+    assert "Spårvägen" in markdown  # Swedish diacritics survive extraction
+    assert data.one("SELECT ir_version FROM core_documentversion") == IR_VERSION
+    [(number, text)] = data.rows("SELECT number, text FROM core_documentpage")
+    assert number == 1 and "Spårvägen" in text
+
+    assert find_page(data.db, version, "Spårvägen till Stenhagen och Gränby behandlades vid mötet") == 1
+    assert find_page(data.db, version, "Någon mening som inte finns i dokumentet alls.") is None
+    assert find_page(data.db, version, "kort") is None  # needle below the minimum length
 
 
-def test_extraction_stores_page_text(stored_version):
-    document, version = stored_version
-    pipeline.process_versions(run=pipeline.begin_run("test"), version_ids=[version.id])
-    pages = list(version.pages.order_by("number"))
-    assert pages, "per-page text must be mirrored from the IR sidecar"
-    assert pages[0].number == 1
-    assert "Spårvägen" in pages[0].text
+def test_extracted_text_is_reused(data, stored, monkeypatch):
+    _, version = stored
+    pipeline.process_versions(data.db, run=data.run)
+    before = data.one(VERSION, version)
+
+    def extract(*_):
+        raise AssertionError("extracted again")
+
+    monkeypatch.setattr(pipeline.ir, "extract_ir", extract)
+    # A version with the current stamp is left alone, unless forced.
+    data.set("core_documentversion", version, markdown="orörd")
+    pipeline.process_versions(data.db, run=data.run, status="processed")
+    assert data.one(VERSION, version)[2] == "orörd"
+    # When forced, the text comes from data/derived/.
+    pipeline.process_versions(data.db, run=data.run, status="processed", force=True)
+    assert data.one(VERSION, version) == before
+    assert data.count("core_documentpage") == 1
+    assert data.run.failures == 0
 
 
-def test_find_page_matches_and_misses(stored_version):
-    from core.textmatch import find_page
-
-    document, version = stored_version
-    pipeline.process_versions(run=pipeline.begin_run("test"), version_ids=[version.id])
-    assert find_page(version.id, "Spårvägen till Stenhagen och Gränby behandlades vid mötet") == 1
-    assert find_page(version.id, "Någon mening som inte finns i dokumentet alls.") is None
-    assert find_page(version.id, "kort") is None  # needle below the minimum length
-
-
-def test_process_is_idempotent(stored_version):
-    document, version = stored_version
-    run = pipeline.begin_run("test")
-    pipeline.process_versions(run=run, version_ids=[version.id])
-    version.refresh_from_db()
-    first_markdown = version.markdown
-    # Already-stamped versions are skipped entirely.
-    stats_run = pipeline.begin_run("test")
-    pipeline.process_versions(run=stats_run, version_ids=[])
-    pipeline.process_versions(run=stats_run, statuses=[DocumentVersion.Status.PROCESSED])
-    version.refresh_from_db()
-    assert version.markdown == first_markdown
-
-
-def test_sidecar_cache_reuses_extraction(stored_version, settings):
-    document, version = stored_version
-    run = pipeline.begin_run("test")
-    pipeline.process_versions(run=run, version_ids=[version.id])
-    # Requeue + force: the sidecar cache must satisfy reprocessing without re-extraction.
-    version.processing_status = DocumentVersion.Status.PENDING
-    version.save(update_fields=["processing_status"])
-    pipeline.process_versions(run=run, version_ids=[version.id], force=True)
-    version.refresh_from_db()
-    assert version.processing_status == DocumentVersion.Status.PROCESSED
-    assert version.markdown.strip()
-    assert (settings.DERIVED_DIR / f"{version.sha256}.ir.json").is_file()
-
-
-def test_changed_bytes_create_new_version(source_tree, pdf_bytes, settings):
-    _, _, meeting = source_tree
-    document = Document.objects.create(
-        title="Protokoll kommunfullmäktige",
-        doc_type="protokoll",
-        primary_source_url="https://uppsala.se/contentassets/x/protokoll.pdf",
-    )
-    content_a = pdf_bytes
-    content_b = pdf_bytes + b"\n% appended page"
-
-    for content in (content_a, content_b):
-        sha = hashlib.sha256(content).hexdigest()
-        stored = f"{sha[:2]}/{sha}.pdf"
-        destination = settings.ORIGINALS_DIR / stored
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(content)
-        version, created = DocumentVersion.objects.get_or_create(
-            document=document,
-            sha256=sha,
-            defaults={
-                "original_url": document.primary_source_url,
-                "stored_path": stored,
-                "size_bytes": len(content),
-                "retrieved_at": timezone.now(),
-            },
-        )
-        document.current_version = version
-        document.save(update_fields=["current_version"])
-
-    assert document.versions.count() == 2  # old version preserved
-    assert document.current_version.sha256 == hashlib.sha256(content_b).hexdigest()
-
-
-def test_run_summary_and_finish():
-    run = pipeline.begin_run("test-scope")
-    run.failures = 1
-    pipeline.finish_run(run)
-    assert run.status == IngestionRun.Status.PARTIAL
-    run2 = pipeline.begin_run("test-scope")
-    pipeline.finish_run(run2)
-    assert run2.status == IngestionRun.Status.SUCCESS
-    assert "meetings=" in _summary(run2)
-
-
-def test_extraction_failure_does_not_abort_run(stored_version, monkeypatch):
-    document, bad = stored_version
-    good = DocumentVersion.objects.create(
-        document=document,
-        sha256="b" * 64,
-        original_url=bad.original_url,
-        stored_path=bad.stored_path,
-        processing_status=DocumentVersion.Status.PENDING,
-    )
+def test_extraction_failure_does_not_abort_run(data, stored, monkeypatch):
+    document, bad = stored
+    [(path, bad_sha)] = data.rows("SELECT stored_path, sha256 FROM core_documentversion")
+    good = data.add("core_documentversion", document_id=document, sha256="b" * 64, original_url="https://a.se", stored_path=path)
+    missing = data.add("core_documentversion", document_id=document, sha256="c" * 64, original_url="https://a.se", stored_path="x.pdf")
 
     def extract(_path, _derived_dir, sha):
-        if sha == bad.sha256:
+        if sha == bad_sha:
             raise ValueError("corrupt PDF")
-        return SimpleNamespace(
-            markdown="Läsbar text", ocr_used=False, pages=[{"number": 1, "text": "Läsbar text"}]
-        )
+        return SimpleNamespace(markdown="Läsbar text", ocr_used=False, pages=[{"number": 1, "text": "Läsbar text"}])
 
-    monkeypatch.setattr(pipeline.ir, "_cached_ir", lambda version: None)
     monkeypatch.setattr(pipeline.ir, "extract_ir", extract)
-    run = pipeline.begin_run("test")
-    pipeline.process_versions(run=run)
-    pipeline.finish_run(run)
-
-    bad.refresh_from_db()
-    good.refresh_from_db()
-    run.refresh_from_db()
-    assert bad.processing_status == DocumentVersion.Status.FAILED
-    assert bad.processing_error == "ValueError: corrupt PDF"
-    assert good.processing_status == DocumentVersion.Status.PROCESSED
-    assert run.failures == 1
-    assert run.status == IngestionRun.Status.PARTIAL
+    pipeline.process_versions(data.db, run=data.run)
+    pipeline.finish_run(data.db, data.run)
+    assert data.one(VERSION, bad) == ("failed", "ValueError: corrupt PDF", "")
+    assert data.one(VERSION, good) == ("processed", "", "Läsbar text")
+    assert data.one(VERSION, missing) == ("failed", "stored file missing: x.pdf", "")
+    assert data.one("SELECT status, failures FROM core_ingestionrun") == ("partial", 2)
 
 
-def test_missing_original_marks_version_failed(stored_version):
-    _, version = stored_version
-    version.stored_path = "missing/original.pdf"
-    version.save(update_fields=["stored_path"])
-    run = pipeline.begin_run("test")
-    pipeline.process_versions(run=run, version_ids=[version.id])
-    version.refresh_from_db()
-    run.refresh_from_db()
-    assert version.processing_status == DocumentVersion.Status.FAILED
-    assert "stored file missing" in version.processing_error
-    assert run.failures == 1
+class StubFetcher:
+    """Answers with content; fails when there is none."""
+
+    def __init__(self, content=None):
+        self.content = content
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def get(self, url):
+        if self.content is None:
+            raise FetchError("borta")
+        return self
 
 
-def test_finish_run_persists_failures():
-    run = pipeline.begin_run("test")
-    run.failures += 1  # some stages only count in memory
-    pipeline.finish_run(run)
-    run.refresh_from_db()
-    assert run.failures == 1
+def test_new_and_unchanged_files(data, stored, pdf_bytes):
+    document, version = stored
+    data.set("core_documentversion", version, processing_status="processed", ir_version=IR_VERSION, markdown="text")
+    links = [(document, "https://uppsala.se/ny.pdf", "justerat")]
+
+    def download(content, refresh=True):
+        pipeline.download_documents(data.db, links, StubFetcher(content), refresh=refresh, run=data.run)
+        return data.one("SELECT current_version_id FROM core_document")
+
+    download(None, refresh=False)  # nothing to do: the file is stored
+    assert data.run.failures == 0
+    assert download(pdf_bytes) == version
+    assert data.one(VERSION, version)[0] == "processed"
+    assert data.run.versions_created == 0
+
+    corrected = download(pdf_bytes + b"\n% corrected")
+    assert corrected != version
+    assert data.one(VERSION, corrected)[0] == "pending"
+    row = data.one("SELECT source_revision_label, stored_path, size_bytes FROM core_documentversion WHERE id = ?", corrected)
+    assert row[0] == "justerat" and (config.ORIGINALS_DIR / row[1]).stat().st_size == row[2]
+    assert data.count("core_documentversion") == 2  # the old version is kept
+    # If the first file comes back, it is current again.
+    assert download(pdf_bytes) == version
 
 
-def test_refreshing_unchanged_document_keeps_it_processed(stored_version, pdf_bytes):
-    document, version = stored_version
-    DocumentVersion.objects.filter(pk=version.pk).update(
-        processing_status=DocumentVersion.Status.PROCESSED, ir_version=IR_VERSION, markdown="text"
+def test_failed_downloads_are_retried(data, pdf_bytes, monkeypatch):
+    url = "https://uppsala.se/a.pdf"
+    document = data.add("core_document", title="Protokoll", doc_type="protokoll", primary_source_url=url)
+    for content in (None, None, b"<html>"):
+        pipeline.download_documents(data.db, [(document, url, None)], StubFetcher(content), refresh=False, run=data.run)
+    [(version, *found)] = data.rows("SELECT id, processing_status, processing_error, sha256 FROM core_documentversion")
+    assert found == ["failed", "content is not a valid PDF", None]
+    assert data.run.failures == 3
+
+    monkeypatch.setattr(pipeline, "Fetcher", lambda: StubFetcher(pdf_bytes))
+    assert pipeline.retry_failed(data.db, run=data.run) == {"redownloaded": 1, "requeued": 0}
+    pipeline.process_versions(data.db, run=data.run)
+    assert data.one(VERSION, version)[:2] == ("processed", "")
+    assert data.one("SELECT current_version_id FROM core_document") == version
+
+    data.set("core_documentversion", version, processing_status="failed", ir_version=None)
+    assert pipeline.retry_failed(data.db, run=data.run) == {"redownloaded": 0, "requeued": 1}
+    assert data.one(VERSION, version)[0] == "processed"
+
+
+def _snapshot(items, documents, title="Möte"):
+    return MeetingSnapshot(
+        source_url="https://uppsala.se/mote/",
+        date=datetime.date(2025, 2, 24),
+        title=title,
+        html=b"<html>",
+        agenda_items=[AgendaItemRef(*item) for item in items],
+        documents=[DocumentRef(f"https://uppsala.se/{name}.pdf", name, "arende", "sidan", number) for name, number in documents],
     )
 
-    class StubFetcher:
-        content = pdf_bytes
 
-        def get(self, url):
-            return self
+def test_visiting_a_meeting_again_adds_only_what_is_new(data):
+    items = [(1, None, "Öppnande"), (7, 12, "Val"), (None, None, "Frågestund")]
+    first = _snapshot(items, [("a", 1), ("b", 9), ("c", None), ("d", 40)])
+    associations = """SELECT d.title, i.title FROM core_documentassociation a JOIN core_document d ON d.id = a.document_id
+                      LEFT JOIN core_agendaitem i ON i.id = a.agenda_item_id ORDER BY a.id"""
+    for _ in range(2):
+        links = pipeline._persist_meeting(data.db, data.body, first, data.run)
+        assert [ref.title for ref in links.values()] == ["a", "b", "c", "d"]
+        # Number 9 is in the range 7–12.
+        assert data.rows(associations) == [("a", "Öppnande"), ("b", "Val"), ("c", None), ("d", None)]
+        assert data.count("core_agendaitem") == 3
+    assert (data.run.documents_seen, data.run.documents_created, data.run.meetings_seen) == (8, 4, 2)
 
-    fetcher = StubFetcher()
-    run = pipeline.begin_run("test")
-    tasks = [(document, version.original_url, None)]
-    pipeline.download_documents(tasks, fetcher, refresh=True, run=run)
-    version.refresh_from_db()
-    assert version.processing_status == DocumentVersion.Status.PROCESSED
-    assert run.versions_created == 0
+    # What has disappeared from the page is kept.
+    pipeline._persist_meeting(data.db, data.body, _snapshot(items[1:], [("e", 1)], title="Nytt namn"), data.run)
+    assert data.count("core_agendaitem") == 3 and data.count("core_document") == 5
+    assert data.rows(associations)[-1] == ("e", None)
+    [(meeting, title, first_seen, last_seen)] = data.rows(
+        "SELECT id, title, first_seen_at, last_seen_at FROM core_meeting WHERE source_url = 'https://uppsala.se/mote/'"
+    )
+    assert title == "Nytt namn" and first_seen < last_seen
+    assert list((config.SNAPSHOTS_DIR / str(meeting)).glob("*.html"))
 
-    fetcher.content = pdf_bytes + b"\n% corrected"
-    pipeline.download_documents(tasks, fetcher, refresh=True, run=run)
-    document.refresh_from_db()
-    assert document.current_version != version
-    assert document.current_version.processing_status == DocumentVersion.Status.PENDING
+
+def test_runs(data):
+    data.run.failures += 1  # some stages only count in memory
+    pipeline.finish_run(data.db, data.run)
+    crashed = pipeline.begin_run(data.db, "kraschade")
+    run = pipeline.begin_run(data.db, "nästa")
+    pipeline.finish_run(data.db, run)
+    stopped = pipeline.begin_run(data.db, "avbruten")
+    pipeline.finish_run(data.db, stopped, error="ValueError: x")
+    rows = data.rows("SELECT id, status, failures, error_summary <> '', finished_at IS NOT NULL FROM core_ingestionrun")
+    assert rows == [
+        (data.run.id, "partial", 1, 0, 1), (crashed.id, "failed", 0, 1, 1), (run.id, "success", 0, 0, 1), (stopped.id, "failed", 0, 1, 1)
+    ]
+    assert "[success]: meetings=0" in str(run)
+
+
+def test_backup(data, stored, tmp_path):
+    result = pipeline.backup_database(tmp_path / "backups", include_originals=True, include_derived=False)
+    copy = sqlite3.connect(result["database"])
+    assert copy.execute("SELECT title FROM core_document").fetchall() == [("Ärende 20: Detaljplan för kollektivtrafik",)]
+    copy.close()
+    assert len(list(result["originals"].rglob("*.pdf"))) == 1
+    assert result["derived"] is None

@@ -4,13 +4,10 @@ import datetime
 
 import pytest
 
-from core.dnrs import clean_title, dnr_pattern, normalize_dnr
-from core.models import (
-    Authority, Body, Case, Decision, Document, DocumentAssociation, DocumentPage, DocumentVersion, Vote, VoteRecord,
-)
-from core.textmatch import find_heading_page
-from ingestion import pipeline, stockholm
-from ingestion.adapters.stockholm import StockholmAdapter, classify_document, classify_protocols
+from ingest import pipeline, stockholm
+from ingest.adapters.stockholm import StockholmAdapter, classify_document, classify_protocols
+from ingest.dnrs import clean_title, dnr_pattern, normalize_dnr
+from ingest.textmatch import find_heading_page
 
 MEETING_URL = "https://meetingspublic.stockholm.se/committees/kommunfullmaktige/mote-{}"
 
@@ -106,16 +103,20 @@ def test_unsigned_protocol_counts_when_none_is_signed():
     ]
 
 
-def test_republished_file_is_one_document(db, adapter):
-    body = pipeline.ensure_source(StockholmAdapter)
-    assert body.seat_count == 101
-    run = pipeline.begin_run("test")
-    for date in ("2026-03-09", "2026-04-13"):
-        pipeline._persist_meeting(body, adapter.fetch_meeting(MEETING_URL.format(date)), run)
-    motion = Document.objects.get(doc_type="motion")
-    assert [str(a.meeting.date) for a in motion.associations.all()] == ["2026-03-09", "2026-04-13"]
+def test_republished_file_is_one_document(data, adapter):
+    body = pipeline.ensure_source(data.db, StockholmAdapter)
+    assert pipeline.ensure_source(data.db, StockholmAdapter) == body
+    assert data.one("SELECT seat_count FROM core_body WHERE id = ?", body) == 101
+    for date in ("2026-03-09", "2026-04-13", "2026-04-13"):
+        links = pipeline._persist_meeting(data.db, body, adapter.fetch_meeting(MEETING_URL.format(date)), data.run)
+    motions = data.rows(
+        """SELECT d.id, m.date FROM core_document d JOIN core_documentassociation a ON a.document_id = d.id
+           JOIN core_meeting m ON m.id = a.meeting_id WHERE d.doc_type = 'motion' ORDER BY m.date"""
+    )
+    assert [date for _, date in motions] == ["2026-03-09", "2026-04-13"]
+    assert motions[0][0] == motions[1][0] and "/m2/" in links[motions[0][0]].url
     # The same file name and size on another case is another document.
-    assert Document.objects.filter(doc_type="bilaga").count() == 2
+    assert data.one("SELECT COUNT(*) FROM core_document WHERE doc_type = 'bilaga'") == 2
 
 
 NAMES_YES = "Anna Ek (S), Bo Al (V), Cia Bok (5)"
@@ -262,46 +263,25 @@ def test_diarienummer():
 
 
 @pytest.fixture
-def stockholm_protocol(db):
-    authority = Authority.objects.create(slug="stockholms-stad", name="Stockholms stad", kind="municipality")
-    body = Body.objects.create(authority=authority, slug="kommunfullmaktige", name="Kommunfullmäktige")
-    meeting = body.meetings.create(date="2026-03-09", title="Möte", source_url="https://example.test/m")
-    document = Document.objects.create(
-        title="Protokoll Stockholm", doc_type="protokoll", primary_source_url="https://example.test/p"
-    )
-    DocumentAssociation.objects.create(document=document, meeting=meeting)
-    version = DocumentVersion.objects.create(
-        document=document, sha256="a" * 64, original_url="https://example.test/p",
-        processing_status="processed", markdown=PROTOCOL,
-    )
-    document.current_version = version
-    document.save()
-    return version
+def stockholm_protocol(data):
+    """The version of a protocol, and its meeting."""
+    authority = data.add("core_authority", slug="stockholms-stad", name="Stockholms stad", kind="municipality")
+    body = data.add("core_body", authority_id=authority, slug="kommunfullmaktige", name="Kommunfullmäktige")
+    meeting = data.add_meeting(body, "2026-03-09")
+    return data.add_document("protokoll", "Protokoll Stockholm", PROTOCOL, meeting=meeting)[1], meeting
 
 
-def test_motion_without_dnr_joins_the_case_of_its_agenda_item(stockholm_protocol):
-    meeting = stockholm_protocol.document.associations.get().meeting
-    texts = {
-        "R1 Utl Motion om bänkar": ("arende", "Dnr KS 2025/10. Se även KS 2020/99."),
-        "Motion om bänkar": ("motion", "Fler bänkar behövs."),
-    }
-    item = meeting.agenda_items.create(agenda_number=1, title="Motion om bänkar")
-    for title, (doc_type, text) in texts.items():
-        url = f"https://example.test/{doc_type}"
-        document = Document.objects.create(title=title, doc_type=doc_type, primary_source_url=url)
-        document.current_version = DocumentVersion.objects.create(
-            document=document, sha256=doc_type.ljust(64, "0"), original_url=url,
-            processing_status="processed", markdown=text,
-        )
-        document.save()
-        DocumentAssociation.objects.create(document=document, meeting=meeting, agenda_item=item)
+def test_motion_without_dnr_joins_the_case_of_its_agenda_item(data, stockholm_protocol):
+    _, meeting = stockholm_protocol
+    item = data.add_item(1, "Motion om bänkar", meeting)
+    report = "Dnr KS 2025/10. Se även KS 2020/99."
+    data.add_document("arende", "R1 Utl Motion om bänkar", report, meeting=meeting, item=item)
+    motion, _ = data.add_document("motion", "Motion om bänkar", "Fler bänkar behövs.", meeting=meeting, item=item)
 
-    pipeline.build_cases()
-    case = Case.objects.get(dnr="KS 2025/10")
-    assert (case.title, case.kind) == ("Motion om bänkar", "motion")
-    assert {link.document.doc_type for link in case.case_documents.all()} == {"arende", "motion"}
-    motion = Document.objects.get(doc_type="motion")
-    assert [link.case for link in motion.case_links.all()] == [case]
+    pipeline.build_cases(data.db)
+    links = "SELECT c.dnr, c.title, c.kind FROM core_casedocument l JOIN core_case c ON c.id = l.case_id WHERE l.document_id = ?"
+    assert data.rows(links, motion) == [("KS 2025/10", "Motion om bänkar", "motion")]
+    assert data.one("SELECT COUNT(*) FROM core_casedocument l JOIN core_case c ON c.id = l.case_id WHERE c.dnr = 'KS 2025/10'") == 2
 
 
 @pytest.mark.parametrize("title", ["R1 Utl Motion om bänkar", "R1+R5 - Utl - Motion om bänkar", "18. Motion om bänkar"])
@@ -309,18 +289,18 @@ def test_clean_title(title):
     assert clean_title(title) == "Motion om bänkar"
 
 
-def test_each_municipality_uses_its_own_parser(stockholm_protocol):
-    run = pipeline.begin_run("test")
-    assert pipeline.extract_decisions(run=run)["decisions"] == 3
-    assert pipeline.extract_votes(run=run)["votes"] == 2
-    stockholm_protocol.refresh_from_db()
-    assert stockholm_protocol.decision_parser_version == stockholm.DECISION_PARSER_VERSION
-    assert stockholm_protocol.vote_parser_version == stockholm.VOTE_PARSER_VERSION
-    assert set(Decision.objects.values_list("parser_version", flat=True)) == {stockholm.DECISION_PARSER_VERSION}
-    assert pipeline.extract_votes(run=run)["versions"] == 0
+def test_each_municipality_uses_its_own_parser(data, stockholm_protocol):
+    assert pipeline.extract_decisions(data.db, run=data.run)["decisions"] == 3
+    assert pipeline.extract_votes(data.db, run=data.run)["votes"] == 2
+    version, _ = stockholm_protocol
+    stamps = data.one("SELECT decision_parser_version, vote_parser_version FROM core_documentversion WHERE id = ?", version)
+    assert stamps == (stockholm.DECISION_PARSER_VERSION, stockholm.VOTE_PARSER_VERSION)
+    assert set(data.rows("SELECT parser_version FROM core_decision")) == {stockholm.DECISION_PARSER_VERSION}
+    assert pipeline.extract_votes(data.db, run=data.run)["versions"] == 0
 
 
-def test_heading_page_is_not_the_table_of_contents(stockholm_protocol):
+def test_heading_page_is_not_the_table_of_contents(data, stockholm_protocol):
+    version, _ = stockholm_protocol
     for number, text in ((1, "§2 Taxa för avfall 2"), (2, "§ 2 Taxa för avfall\nKS 2025/1122")):
-        DocumentPage.objects.create(document_version=stockholm_protocol, number=number, text=text)
-    assert find_heading_page(stockholm_protocol.pk, 2, "Taxa för avfall") == 2
+        data.add("core_documentpage", document_version_id=version, number=number, text=text)
+    assert find_heading_page(data.db, version, 2, "Taxa för avfall") == 2

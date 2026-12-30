@@ -15,16 +15,12 @@ svenska språkdata ligger projektlokalt i `tessdata/` (tillsammans med
 
 ```bash
 mise trust && mise install                 # första gången: Python 3.14 + uv
-uv sync                                    # installera beroenden (--group dev för pytest)
-uv run python manage.py migrate            # skapa SQLite-databasen (data/db.sqlite3)
-uv run python manage.py seed_sources       # idempotent: skapa Authority/Body-rader
-uv run python manage.py backfill --year 2025   # hämta + extrahera ett helt år
-uv run python manage.py runserver          # http://127.0.0.1:8000/ (admin och sidor, utan sök)
-(cd worker && npm install)                 # kräver Node; behövs för sök, listor och publicering
+uv sync                                    # installera beroenden
+.venv/bin/python -m ingest seed_sources    # skapar data/db.sqlite3 med kommuner och organ
+.venv/bin/python -m ingest backfill --year 2025   # hämta + extrahera ett helt år
+(cd site && npm ci)                        # kräver Node 26
 mise run dev                               # http://localhost:8787/ (hela webbplatsen)
 ```
-
-Skapa en adminanvändare för /admin/: `uv run python manage.py createsuperuser`.
 
 Under OCR skriver Tesseract `Empty page!!` till stderr för sidor utan text
 (tomma sidor, kartor, bilder). Det är ofarligt; verkliga extraktionsfel syns
@@ -33,19 +29,20 @@ i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 
 ## Så hänger delarna ihop
 
-- **Python (Django)** samlar in, tolkar och lagrar allt, har admin och bygger
-  alla sidor.
-- **TypeScript (`worker/`)** söker och fyller i listorna Röstningar och Beslut.
-  Den koden finns bara där.
+- **Python (`ingest/`)** samlar in, tolkar och lagrar allt i `data/db.sqlite3`.
+- **TypeScript (`site/`)** läser databasen, bygger alla sidor och publicerar
+  dem hos Cloudflare. Där körs också den Worker som svarar på sökningar och
+  visar listor, ärenden och ärendepunkter.
 
-`mise run dev` bygger webbplatsen och kör den på den egna datorn precis som hos
-Cloudflare. Bygget tar ungefär en minut; `manage.py preview --no-build` visar
-det senaste bygget direkt. Ändras bara en mall går det fortare att titta med
-`runserver`, där sidorna renderas direkt men sök och listor är tomma.
+Delarna möts bara i databasen. Dess tabeller står i `ingest/schema/`.
 
-`mise run test` kör testerna för båda delarna.
+`mise run dev` bygger webbplatsen (några sekunder) och kör den på den egna datorn
+precis som hos Cloudflare. `mise run test` kör testerna för båda delarna. Mer om
+webbplatsen finns i `site/README.md`.
 
 ## Kommandon
+
+Körs med `.venv/bin/python -m ingest <kommando>`; `--help` visar alla val.
 
 | Kommando | Funktion |
 |---|---|
@@ -56,21 +53,19 @@ det senaste bygget direkt. Ändras bara en mall går det fortare att titta med
 | `extract_votes [--force]` | Parsa röstningar ur IR-markdown. Idempotent, protokoll endast; hoppar över versioner med aktuell parser-version. |
 | `extract_decisions [--force]` | Parsa beslutblock ("§ N … Beslut") ur IR-markdown. Idempotent, protokoll endast. |
 | `build_cases` | Bygg ärendesidor: länka dokument till ärenden via diarienummer och para interpellationer/frågor via titlar. Idempotent; bygger om alla länkar. Körs automatiskt i `backfill`/`ingest_recent`. |
-| `classify_content [--force]` | Ämnestaggar beslut och initiativ per policyområde (närmaste-centroid över svenska menings-embeddings). Märkta exempel i admin vägleder klassificeraren; ändrade exempel uppdaterar taggarna vid nästa körning. Körs automatiskt i `backfill`/`ingest_recent`. |
+| `classify_content [--force]` | Ämnestaggar beslut och initiativ per policyområde (närmaste-centroid över svenska menings-embeddings). Märkta exempel i `ingest/labels.json` vägleder klassificeraren; ändrade exempel uppdaterar taggarna vid nästa körning. Körs automatiskt i `backfill`/`ingest_recent`. |
 | `retry_failed` | Ladda om misslyckade nedladdningar, köa om misslyckad extraktion. |
-| `preview [--no-build]` | Bygg den publika webbplatsen och kör den lokalt, med sök och listor. |
-| `export_site` | Skriv den publika webbplatsens filer och databas till `worker/build/` utan att ladda upp något. |
-| `check_site [URL] [--sample N]` | Kontrollera att en webbplats i drift visar de sidor som senast byggdes här, och att sök och listor svarar. |
 | `check_links [--sample N]` | Kontrollera att länkarna till kommunernas PDF:er fungerar, och om någon fil har ändrats. |
-| `publish [--dry-run]` | Publicera webbplatsen till Cloudflare; laddar bara upp det som ändrats. Se `worker/README.md`. |
 | `backup_database [--originals] [--no-derived]` | SQLite-onlinebackup (WAL-säkert) till `backups/`, inklusive `data/derived/` (IR-cachen: markdown + per-sidig text). |
+
+Webbplatsens kommandon körs i `site/`: `npm run dev`, `build`, `publish` och `check`.
 
 `discover_meetings`, `backfill` och `ingest_recent` gäller alla konfigurerade
 källor. Begränsa med `--source stockholms-stad` (en kommun) eller
 `--source uppsala-kommun/kommunfullmaktige` (ett organ). Nya källor läggs till
-som adaptrar i `ingestion/adapters/__init__.py`.
+som adaptrar i `ingest/adapters/__init__.py`.
 
-Alla ingestionkommandon tar ett lås (`data/ingestion.lock`); överlappande
+Alla kommandon som ändrar databasen tar ett lås (`data/ingestion.lock`); överlappande
 körningar avvisas, och en låst process med död PID bryts automatiskt.
 
 ## Schemaläggning (cron)
@@ -80,8 +75,8 @@ dygn. Anropa venv:ens Python direkt så att cron inte behöver mise/uv i `PATH`
 (`crontab -e`):
 
 ```
-0 3 * * * cd /home/adami/Work/klubbat && .venv/bin/python manage.py ingest_recent --days 60
-0 4 * * 0 cd /home/adami/Work/klubbat && .venv/bin/python manage.py backup_database
+0 3 * * * cd /home/adami/Work/klubbat && .venv/bin/python -m ingest ingest_recent --days 60
+0 4 * * 0 cd /home/adami/Work/klubbat && .venv/bin/python -m ingest backup_database
 ```
 
 Den andra raden kör `backup_database` veckovis. En systemd user-timer fungerar
@@ -89,7 +84,7 @@ lika bra om du föredrar det.
 
 ## Backup och återställning
 
-Backup: `uv run python manage.py backup_database` skriver en konsistent kopia
+Backup: `.venv/bin/python -m ingest backup_database` skriver en konsistent kopia
 av databasen (SQLite backup-API, hanterar WAL korrekt) till
 `backups/db-<tidsstämpel>.sqlite3`. `--originals` kopierar även
 `data/originals/` (de bevarade original-PDF:erna, innehållsadresserade med
@@ -100,53 +95,50 @@ dyra att återskapa) kopieras som standard till `backups/derived-<tidsstämpel>/
 
 Återställning:
 
-1. Stoppa servern/schemalagda jobb.
+1. Stoppa schemalagda jobb.
 2. Kopiera `backups/db-<stamp>.sqlite3` till `data/db.sqlite3` (ta bort
    `db.sqlite3-wal`/`-shm` om de finns kvar från en krasch).
 3. `--originals`-kopieras tillbaka: `cp -a backups/originals-<stamp>/. data/originals/`. Kopiera på samma sätt
    tillbaka `backups/derived-<stamp>/` till `data/derived/` för att slippa
    göra om OCR.
-4. Kör `uv run python manage.py migrate` om kopian är äldre än koden.
+
+En kopia som är äldre än koden uppdateras av sig själv när nästa kommando körs.
+Undantaget är kopior från tiden före `ingest/` (Django): kör `python -m ingest.convert`
+en gång på dem. Den gamla filen sparas i `backups/`.
 
 ## Arkitektur
 
 | Del | Plats |
 |---|---|
-| Datamodell (authoritativ) | `core/models.py` — Authority, Body, Meeting, AgendaItem, Document, DocumentAssociation, DocumentVersion (med IR-markdown), Vote, Decision, Case, IngestionRun |
-| Källadaptrar | `ingestion/adapters/uppsala.py`, `ingestion/adapters/stockholm.py` — selectors/URL-regler endast här |
-| Fetch/HTTP | `ingestion/fetch.py` — timeouts, begränsade retries, PDF-validering |
-| IR-extraktion | `ingestion/ir.py` — xberg renderar PDF till strukturerad markdown (rubrikträd, tabeller, sidtext), OCR via tesseract (swe), sidecar-JSON i `data/derived/` |
-| Pipeline | `ingestion/pipeline.py` — orkestrering, korta transaktioner, locking, versionering |
-| Parsning (stage C) | `ingestion/protocols.py` väljer parser per kommun: `ingestion/votes.py` + `ingestion/decisions.py` (Uppsala, grammatik över plattad markdown) eller `ingestion/stockholm.py` (rubrikstyrd); `ingestion/agenda_links.py` — kopplar beslut och röstningar till mötets ärendepunkter via titlar; `ingestion/cases.py` — ärendestygning via diarienummer |
-| Sök | `worker/src/` — FTS5 per dokument (`worker/schema.sql`; unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `forms.ts`, sidreferens per träff, escapade snippet-markeringar |
-| Webb | `website/` — Djangomallar + HTMX; Möten, Mötesdetalj, Dokumentdetalj (markdown), Versioner, Status |
-| AI (BYO-modell) | `static/js/ai.js` + Inställningar-sidan — sammanfattning direkt från webbläsaren |
-| Publicering | `publishing/` — `export.py` och `rows.py` (databas och sidskal), `static_pages.py` (sidor), `cloudflare.py` (uppladdning) |
-| Admin | `core/admin.py` — inspektion, metadata, retry-åtgärder |
+| Datamodell | `ingest/schema/` — SQL-filer som körs i ordning. En ändring blir en ny fil; `ingest/db.py` kör dem som saknas nästa gång databasen öppnas |
+| Källadaptrar | `ingest/adapters/uppsala.py`, `ingest/adapters/stockholm.py` — selectors/URL-regler endast här |
+| Fetch/HTTP | `ingest/fetch.py` — timeouts, begränsade retries, PDF-validering |
+| IR-extraktion | `ingest/ir.py` — xberg renderar PDF till strukturerad markdown (rubrikträd, tabeller, sidtext), OCR via tesseract (swe), sidecar-JSON i `data/derived/` |
+| Pipeline | `ingest/pipeline.py` — orkestrering, korta transaktioner, locking, versionering |
+| Parsning (stage C) | `ingest/protocols.py` väljer parser per kommun: `ingest/votes.py` + `ingest/decisions.py` (Uppsala, grammatik över plattad markdown) eller `ingest/stockholm.py` (rubrikstyrd); `ingest/agenda_links.py` — kopplar beslut och röstningar till mötets ärendepunkter via titlar; `ingest/cases.py` — ärendestygning via diarienummer |
+| Kommandon | `ingest/__main__.py` |
+| Sidor | `site/src/templates/` (Hono `html`), `site/src/data/` (frågor mot databasen), `site/static/` (stilar och skript) |
+| Bygge och publicering | `site/src/build/` — sidor, databas för Cloudflare, gränser, uppladdning, kontroll |
+| Sök och listor | `site/src/worker/` — FTS5 per dokument (`site/schema.sql`; unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `forms.ts`, sidreferens per träff |
+| AI (BYO-modell) | `site/static/js/ai.js` + Inställningar-sidan — sammanfattning direkt från webbläsaren |
 
 ## Ämnesklassificering (stage D)
 
 Beslut och initiativ (motioner, interpellationer, frågor) taggas automatiskt
 med policyområden — skola, trafik, miljö, ekonomi m.fl. (fast taxonomi i
-`ingestion/classify.py`). Klassificeraren är en **närmaste-centroid över
+`ingest/classify.py`). Klassificeraren är en **närmaste-centroid över
 svenska menings-embeddings** (`KBLab/sentence-bert-swedish-cased`, Kungliga
 biblioteket): varje ämnes centroid förankras i ämnets definition + seedfraser
 och vägleder klassificeringen med sparade märkta exempel. BERT-modellen
 ändras inte; exemplen påverkar endast ämnenas centroider.
 
-- Under **Märkta exempel** i `/admin/` sparar du titel, text och valt ämne.
-  Exemplen är fristående kopior och finns kvar när ett beslut parsas om
-  eller ett källdokument ändras eller raderas. Käll-URL sparas som referens.
-- För att utgå från verkligt material: markera en genererad tagg under
-  **Tags**, välj **Kopiera till märkta exempel**, och granska/korrigera
-  sedan ämnet på exemplet. Du kan också skapa ett exempel direkt.
-- Genererade taggar är skrivskyddade i admin och är aldrig manuella
-  överstyrningar. Alla verkliga mål klassificeras, även exemplens källor.
-  Ändrade exempel ändrar klassificerarens stämpel så att nästa
-  `classify_content` uppdaterar resultaten utan att kräva `--force`.
-- Migration `0011` kopierar tidigare manuella taggar till märkta exempel
-  innan överstyrningarna tas bort. Kör `classify_content` efter migrationen.
-  Återgång till den gamla manuella överstyrningen kräver databasbackup.
+- Märkta exempel skrivs i `ingest/labels.json`, en lista av
+  `{"topic": "skola", "title": "…", "text": "…", "source_url": "…"}`.
+  De är fristående kopior och finns kvar när ett beslut parsas om eller ett
+  källdokument ändras.
+- Alla beslut och initiativ klassificeras, även exemplens källor. Ändrade
+  exempel ändrar klassificerarens stämpel, så nästa `classify_content`
+  uppdaterar resultaten utan `--force`.
 - Taggarna bär `classifier_version` och konfidens, och kan inte skriva över
   tryckt metadata.
 - Sökningen har ett ämnesfilter (`?amne=`), och beslut-/ärendesidor visar
