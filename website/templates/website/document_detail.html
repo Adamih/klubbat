@@ -47,7 +47,7 @@
         <td>{{ v.get_processing_status_display }}</td>
         <td>{% if v.ocr_used %}ja{% else %}nej{% endif %}</td>
         <td>
-            <a href="{% url 'website:version-detail' v.pk %}">Text</a>
+            {% if not published %}<a href="{% url 'website:version-detail' v.pk %}">Text</a>{% endif %}
             {% if v.stored_path %} · <a href="{% url 'website:version-file' v.pk %}">PDF</a>{% endif %}
             · <a href="{{ v.original_url }}">Original-URL</a>
         </td>

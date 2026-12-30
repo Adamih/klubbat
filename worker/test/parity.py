@@ -20,7 +20,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -36,6 +36,7 @@ from django.test import Client
 
 from core.models import Authority, Body, Decision, Topic, Vote
 from search import forms
+from website import static_pages
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787"
@@ -94,6 +95,31 @@ def list_urls():
         yield f"/rostningar/?kommun=uppsala-kommun&parti={party}&sida=2"
 
 
+def static_paths(sample: int = 40) -> list[str]:
+    """Some pages of every kind, and all with characters that need encoding."""
+    root = ROOT / "worker" / "build" / "public"
+    kinds: dict[str, list[str]] = {}
+    for file in root.rglob("index.html"):
+        path = f"/{file.parent.relative_to(root)}/"
+        kinds.setdefault(path.split("/")[1], []).append(path)
+    rng = random.Random(1)
+    chosen = {path for paths in kinds.values() for path in rng.sample(sorted(paths), min(sample, len(paths)))}
+    unusual = sorted(path for paths in kinds.values() for path in paths if quote(path) != path)
+    return sorted(chosen | set(rng.sample(unusual, min(sample, len(unusual)))))
+
+
+def check_static() -> int:
+    paths = static_paths()
+    with httpx.Client(base_url=BASE, timeout=60) as client:
+        wrong = []
+        for path in paths:
+            response = client.get(quote(path))
+            if response.status_code != 200 or response.content != static_pages.render_page(path):
+                wrong.append((path, response.status_code))
+    print(f"static pages: {len(paths)} compared, {len(wrong)} differ {wrong[:10]}")
+    return len(wrong)
+
+
 def normalize(html: str) -> list[str]:
     html = re.sub(r"<!--.*?-->", "", html, flags=re.DOTALL)
     html = html.replace('<a href="/admin/">Admin</a>', "")
@@ -140,4 +166,4 @@ def check_pages() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(1 if check_stems() + check_pages() else 0)
+    raise SystemExit(1 if check_stems() + check_static() + check_pages() else 0)

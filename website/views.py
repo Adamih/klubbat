@@ -701,18 +701,15 @@ def case_view(request, authority, dnr):
         .exclude(current_version=None)
         .values_list("current_version_id", flat=True)
     )
+    # Printed numbers vary in form, so they are compared in Python. Only the
+    # matching decisions are then loaded with their votes.
+    printed = Decision.objects.filter(document_version_id__in=current_protocol_ids).exclude(printed_dnr="")
+    matching = [pk for pk, number in printed.values_list("pk", "printed_dnr") if normalize_dnr(number) == dnr]
     decisions = sorted(
-        (
-            decision
-            for decision in Decision.objects.filter(document_version_id__in=current_protocol_ids)
-            .exclude(printed_dnr="")
-            .select_related("document_version__document")
-            .prefetch_related(
-                "tags__topic", "votes__records", "votes__reservations", "votes__document_version__document"
-            )
-            .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
-            if normalize_dnr(decision.printed_dnr) == dnr
-        ),
+        Decision.objects.filter(pk__in=matching)
+        .select_related("document_version__document")
+        .prefetch_related("tags__topic", "votes__records", "votes__reservations", "votes__document_version__document")
+        .annotate(meeting_date=Min("document_version__document__associations__meeting__date")),
         key=lambda decision: (decision.meeting_date or datetime.date.min, decision.sequence),
     )
 

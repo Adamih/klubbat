@@ -14,7 +14,13 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         out = options["out"]
-        shells = publish.export_assets(out / "public")
-        statements = publish.export_database(out / "database.sql")
-        size = (out / "database.sql").stat().st_size / 1_000_000
-        self.stdout.write(self.style.SUCCESS(f"{shells} shells, {statements} SQL statements ({size:.0f} MB) in {out}"))
+        assets = publish.export_assets(out / "public")
+        database = publish.export_database(out / "database.sql")
+        for path in assets["missing"]:
+            self.stderr.write(f"Link to a page that does not exist: {path}")
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"{assets['files']} files ({assets['changed']} changed, {assets['removed']} removed) and "
+                f"{database['bytes'] / 1_000_000:.0f} MB of SQL in {out}"
+            )
+        )

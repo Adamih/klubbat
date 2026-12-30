@@ -43,6 +43,8 @@ i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 | `classify_content [--force]` | Ämnestaggar beslut och initiativ per policyområde (närmaste-centroid över svenska menings-embeddings). Märkta exempel i admin vägleder klassificeraren; ändrade exempel uppdaterar taggarna vid nästa körning. Körs automatiskt i `backfill`/`ingest_recent`. |
 | `retry_failed` | Ladda om misslyckade nedladdningar, köa om misslyckad extraktion. |
 | `rebuild_search_index` | Bygg om FTS5-index från versionernas markdown. |
+| `export_site` | Skriv den publika webbplatsens filer och databas till `worker/build/` utan att ladda upp något. |
+| `publish [--dry-run] [--skip-files]` | Publicera webbplatsen till Cloudflare; laddar bara upp det som ändrats. Se `worker/README.md`. |
 | `backup_database [--originals] [--no-derived]` | SQLite-onlinebackup (WAL-säkert) till `backups/`, inklusive `data/derived/` (IR-cachen: markdown + per-sidig text). |
 
 `discover_meetings`, `backfill` och `ingest_recent` gäller alla konfigurerade
@@ -102,6 +104,7 @@ dyra att återskapa) kopieras som standard till `backups/derived-<tidsstämpel>/
 | Sök | `search/` — FTS5 per dokumentversion (unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `search/forms.py`, sidreferens per träff, escapade snippet-markeringar |
 | Webb | `website/` — serverrenderade mallar + HTMX; Sök, Möten, Mötesdetalj, Dokumentdetalj (markdown), Versioner, Status |
 | AI (BYO-modell) | `static/js/ai.js` + Inställningar-sidan — sammanfattning direkt från webbläsaren |
+| Publicering | `website/publish.py` (export), `website/static_pages.py` (sidor), `website/cloudflare.py` (uppladdning), `worker/` (sök och listor på Cloudflare) |
 | Admin | `core/admin.py` — inspektion, metadata, retry-åtgärder |
 
 ## Ämnesklassificering (stage D)
