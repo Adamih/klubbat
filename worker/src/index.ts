@@ -1,14 +1,12 @@
-// The dynamic parts of the public site: search, the vote and decision lists,
-// and the preserved PDFs. All other pages are static files, which Cloudflare
-// serves without running this code.
+// The dynamic parts of the public site: search and the vote and decision lists.
+// All other pages are static files, which Cloudflare serves without running this
+// code.
 
-import { findFile, serveFile } from "./files.ts";
 import { decisionsPage, selectedAuthority, votesPage } from "./lists.ts";
 import { searchPage } from "./search.ts";
 
 export interface Env {
   DB: D1Database;
-  ORIGINALS: R2Bucket;
   ASSETS: Fetcher;
 }
 
@@ -61,12 +59,12 @@ async function route(request: Request, env: Env, url: URL): Promise<Response | n
       return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 301);
   }
 
-  const version = /^\/dokument\/version\/(\d{1,15})\/(fil\/)?$/.exec(url.pathname);
+  // Only the local site has a page per version.
+  const version = /^\/dokument\/version\/(\d{1,15})\/$/.exec(url.pathname);
   if (version) {
-    const id = Number(version[1]);
-    if (version[2]) return serveFile(env, request, id);
-    const file = await findFile(env, id);
-    return file && Response.redirect(`${url.origin}/dokument/${file.document_id}/`, 302);
+    const sql = "SELECT id FROM doc WHERE version_id = ?1";
+    const document = await env.DB.prepare(sql).bind(Number(version[1])).first<number>("id");
+    return document === null ? null : Response.redirect(`${url.origin}/dokument/${document}/`, 302);
   }
   return null;
 }
@@ -79,7 +77,7 @@ export default {
     const url = new URL(request.url);
     // Repeated searches should not use up the daily database reads. This cache
     // needs a custom domain; on workers.dev it stores nothing.
-    const cacheable = request.method === "GET" && !request.headers.has("range") && !url.pathname.endsWith("/fil/");
+    const cacheable = request.method === "GET";
     try {
       const hit = cacheable && (await caches.default.match(request));
       if (hit) return hit;

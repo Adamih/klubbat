@@ -14,8 +14,12 @@
             <div class="meta">{{ r.doc_type_label }} · {{ r.meeting_text }}{% if r.page_start %} · s. {{ r.page_start }}{% endif %}</div>
             <p class="snippet">{{ r.snippet_html|safe }}</p>
             <div class="links">
+                {% if published %}
+                <a href="{{ r.source_url }}{% if r.page_start %}#page={{ r.page_start }}{% endif %}">PDF hos kommunen</a>
+                {% else %}
                 <a href="{{ r.source_url }}">Originalkälla</a>
                 <a href="{% url 'website:version-file' r.version_id %}">Bevarad PDF</a>
+                {% endif %}
                 {% if r.match_count > 1 %}<span class="more">{{ r.match_count }} träffar i dokumentet</span>{% endif %}
             </div>
         </li>

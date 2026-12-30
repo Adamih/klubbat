@@ -149,8 +149,7 @@ function renderHit(hit: Hit, snippet: string, page: number | undefined): string 
             <div class="meta">${escapeHtml(hit.type_label)} · ${escapeHtml(hit.meeting_text)}${page ? ` · s. ${page}` : ""}</div>
             <p class="snippet">${highlight(snippet)}</p>
             <div class="links">
-                <a href="${escapeHtml(hit.source_url)}">Originalkälla</a>
-                <a href="/dokument/version/${hit.version_id}/fil/">Bevarad PDF</a>
+                <a href="${escapeHtml(hit.source_url)}${page ? `#page=${page}` : ""}">PDF hos kommunen</a>
             </div>
         </li>`;
 }

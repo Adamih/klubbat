@@ -44,7 +44,8 @@ i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 | `retry_failed` | Ladda om misslyckade nedladdningar, köa om misslyckad extraktion. |
 | `rebuild_search_index` | Bygg om FTS5-index från versionernas markdown. |
 | `export_site` | Skriv den publika webbplatsens filer och databas till `worker/build/` utan att ladda upp något. |
-| `publish [--dry-run] [--skip-files]` | Publicera webbplatsen till Cloudflare; laddar bara upp det som ändrats. Se `worker/README.md`. |
+| `check_links [--sample N]` | Kontrollera att länkarna till kommunernas PDF:er fungerar, och om någon fil har ändrats. |
+| `publish [--dry-run]` | Publicera webbplatsen till Cloudflare; laddar bara upp det som ändrats. Se `worker/README.md`. |
 | `backup_database [--originals] [--no-derived]` | SQLite-onlinebackup (WAL-säkert) till `backups/`, inklusive `data/derived/` (IR-cachen: markdown + per-sidig text). |
 
 `discover_meetings`, `backfill` och `ingest_recent` gäller alla konfigurerade

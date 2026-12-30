@@ -11,7 +11,6 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--dry-run", action="store_true", help="Export and check the limits, but upload nothing.")
-        parser.add_argument("--skip-files", action="store_true", help="Leave new PDFs for a later run.")
 
     def handle(self, *args, **options):
         try:
@@ -23,7 +22,7 @@ class Command(BaseCommand):
         except cloudflare.PublishError as error:
             raise CommandError(str(error)) from error
 
-    def publish(self, dry_run, skip_files, **options):
+    def publish(self, dry_run, **options):
         cloudflare.check_login()
         state = cloudflare.load_state()
         published = state["database"]
@@ -40,22 +39,16 @@ class Command(BaseCommand):
         for path in assets["missing"]:
             self.stderr.write(f"Link to a page that does not exist: {path}")
 
-        files = cloudflare.stored_files()
-        new_files = sorted(set(files) - set(state["files"]))
         self.stdout.write(
             f"Pages and files: {assets['files']} ({assets['changed']} changed, {assets['removed']} removed)\n"
-            f"Database rows: {database['rows']} to write\n"
-            f"PDFs: {len(new_files)} to upload ({sum(files[key] for key in new_files) / 1e6:.0f} MB)"
+            f"Database rows: {database['rows']} to write"
         )
-        self.check_limits(assets, database, files, published)
+        self.check_limits(assets, database, published)
         if dry_run:
             self.stdout.write("Dry run: nothing was uploaded.")
             return
 
-        # Search results link to PDFs and pages, so those go first.
-        if new_files and not skip_files:
-            self.stdout.write("Uploading PDFs ...")
-            cloudflare.upload_files(new_files, state, self.stdout.write)
+        # Search results link to pages, so those go first.
         self.stdout.write("Uploading pages ...")
         build = self.stamp(out / "public")
         site = cloudflare.deploy()
@@ -80,7 +73,7 @@ class Command(BaseCommand):
         target.write_text(build)
         return build
 
-    def check_limits(self, assets, database, files, published):
+    def check_limits(self, assets, database, published):
         """Stop before anything is uploaded if it would not fit the free plan."""
         info = cloudflare.database_info()
         size = database["bytes"] * cloudflare.DATABASE_BYTES_PER_SQL_BYTE
@@ -94,7 +87,6 @@ class Command(BaseCommand):
             ("bytes in the largest page", assets["largest"], cloudflare.MAX_FILE_BYTES),
             ("bytes in the database (estimate)", int(size), cloudflare.MAX_DATABASE_BYTES),
             ("database rows written within 24 hours", rows, cloudflare.MAX_ROWS_PER_DAY),
-            ("bytes of PDFs", sum(files.values()), cloudflare.MAX_BUCKET_BYTES),
         )
         problems = []
         for label, value, limit in checks:

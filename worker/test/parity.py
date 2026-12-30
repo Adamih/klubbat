@@ -32,7 +32,6 @@ django.setup()
 
 import httpx
 from django.db import connection
-from django.test import Client
 
 from core.models import Authority, Body, Decision, Topic, Vote
 from search import forms
@@ -122,7 +121,6 @@ def check_static() -> int:
 
 def normalize(html: str) -> list[str]:
     html = re.sub(r"<!--.*?-->", "", html, flags=re.DOTALL)
-    html = html.replace('<a href="/admin/">Admin</a>', "")
     html = re.sub(r"\s+", " ", html)
     html = re.sub(r"\s*(<[^>]*?)\s*>\s*", r"\n\1>\n", html)
     return [line.strip() for line in html.split("\n") if line.strip()]
@@ -143,7 +141,6 @@ def check_stems() -> int:
 
 def check_pages() -> int:
     local = threading.local()
-    django_client = Client(HTTP_HOST="localhost")
     one_at_a_time = threading.Lock()  # search/forms.py shares one stemmer, which is not thread-safe
 
     def compare(url):
@@ -151,7 +148,7 @@ def check_pages() -> int:
             local.http = httpx.Client(base_url=BASE, timeout=60)
         got = local.http.get(url)
         with one_at_a_time:
-            want = normalize(django_client.get(url).content.decode())
+            want = normalize(static_pages.render_page(url).decode())
         if got.status_code != 200:
             return url, [f"status {got.status_code}"]
         return url, list(difflib.unified_diff(want, normalize(got.text), "django", "worker", lineterm="", n=1))

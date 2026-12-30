@@ -13,8 +13,5 @@
       "database_name": "klubbat",
       "database_id": "071fffe8-04a7-49f5-b0e9-994f00516ecb"
     }
-  ],
-  "r2_buckets": [
-    { "binding": "ORIGINALS", "bucket_name": "klubbat-originals" }
   ]
 }

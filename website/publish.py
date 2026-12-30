@@ -26,7 +26,7 @@ from django.db.models import Count
 from django.template.loader import render_to_string
 from django.test import RequestFactory
 
-from core.models import Authority, Decision, Document, DocumentPage, DocumentVersion, Topic, Vote
+from core.models import Authority, Decision, Document, DocumentPage, Topic, Vote
 from core.textmatch import normalize_for_match
 
 from . import static_pages, views
@@ -44,7 +44,6 @@ DROP TABLE IF EXISTS doc;
 DROP TABLE IF EXISTS doc_meeting;
 DROP TABLE IF EXISTS doc_topic;
 DROP TABLE IF EXISTS page;
-DROP TABLE IF EXISTS file;
 DROP TABLE IF EXISTS vote_row;
 DROP TABLE IF EXISTS decision_row;
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
@@ -55,7 +54,6 @@ CREATE TABLE doc(version_id INTEGER PRIMARY KEY, id INTEGER, title TEXT, doc_typ
 CREATE TABLE doc_meeting(version_id INTEGER, meeting_id INTEGER, body_id INTEGER, authority_id INTEGER, date TEXT, PRIMARY KEY(version_id, meeting_id)) WITHOUT ROWID;
 CREATE TABLE doc_topic(version_id INTEGER, topic_id INTEGER, PRIMARY KEY(version_id, topic_id)) WITHOUT ROWID;
 CREATE TABLE page(version_id INTEGER, number INTEGER, text TEXT, PRIMARY KEY(version_id, number)) WITHOUT ROWID;
-CREATE TABLE file(version_id INTEGER PRIMARY KEY, document_id INTEGER, key TEXT);
 CREATE TABLE vote_row(id INTEGER PRIMARY KEY, date TEXT, version_id INTEGER, sequence INTEGER, type TEXT, authorities TEXT, parties TEXT, records INTEGER, html TEXT);
 CREATE TABLE decision_row(id INTEGER PRIMARY KEY, date TEXT, version_id INTEGER, sequence INTEGER, type TEXT, authorities TEXT, html TEXT);
 """
@@ -293,11 +291,6 @@ def index_statements(rows):
         yield f"DELETE FROM chunk WHERE version_id = {version_id}"
 
 
-def _document_file_rows():
-    files = DocumentVersion.objects.exclude(stored_path="").order_by("pk")
-    return files.values_list("pk", "document_id", "stored_path")
-
-
 def _index_rows():
     # Only current versions are searched.
     return _sql_rows(
@@ -311,7 +304,6 @@ TABLES = (
     ("doc", "version_id", _doc_rows),
     ("doc_meeting", "version_id", lambda: _sql_rows(_DOC_MEETING_SQL)),
     ("doc_topic", "version_id", lambda: _sql_rows(_DOC_TOPIC_SQL)),
-    ("file", "version_id", _document_file_rows),
     ("vote_row", "id", lambda: sorted(_vote_rows())),
     ("decision_row", "id", lambda: sorted(_decision_rows())),
     ("fts", "rowid", _index_rows),

@@ -70,9 +70,10 @@ def write_if_changed(target: Path, content: bytes) -> bool:
     return True
 
 
-def render_page(path: str) -> bytes | None:
-    match = resolve(path)
-    request = RequestFactory().get("/")
+def render_page(url: str) -> bytes | None:
+    """A page as the public site shows it, or None if there is no such page."""
+    match = resolve(urlsplit(url).path)
+    request = RequestFactory().get("/", QUERY_STRING=urlsplit(url).query)
     request.published = True
     try:
         return match.func(request, *match.args, **match.kwargs).content

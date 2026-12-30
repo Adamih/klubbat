@@ -14,10 +14,10 @@
     <li>
         <a href="{% url 'website:document-detail' row.association.document.pk %}">{{ row.association.document.title }}</a>
         <span class="meta">({{ row.type_label }})</span>
-        {% if row.association.document.current_version and row.association.document.current_version.stored_path %}
+        {% if not published and row.association.document.current_version and row.association.document.current_version.stored_path %}
         <a href="{% url 'website:version-file' row.association.document.current_version.pk %}">PDF</a>
         {% endif %}
-        <a href="{{ row.association.document.primary_source_url }}">Original</a>
+        <a href="{{ row.association.document.primary_source_url }}">{% if published %}PDF{% else %}Original{% endif %}</a>
     </li>
     {% endfor %}
 </ul>

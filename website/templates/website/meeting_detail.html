@@ -44,10 +44,10 @@
         {% if a.first_vote %}
         <a class="vote-chip" href="{% url 'website:document-detail' a.document_id %}#vote-{{ a.first_vote.pk }}">Röstningar ({{ a.vote_count }})</a>
         {% endif %}
-        {% if a.document.current_version and a.document.current_version.stored_path %}
+        {% if not published and a.document.current_version and a.document.current_version.stored_path %}
         <a href="{% url 'website:version-file' a.document.current_version.pk %}">PDF</a>
         {% endif %}
-        <a href="{{ a.document.primary_source_url }}">Original</a>
+        <a href="{{ a.document.primary_source_url }}">{% if published %}PDF{% else %}Original{% endif %}</a>
     </li>
     {% endfor %}
 </ul>

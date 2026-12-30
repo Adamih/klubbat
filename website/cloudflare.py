@@ -1,8 +1,8 @@
 """Send the exported site to Cloudflare with Wrangler (see worker/README.md).
 
 What has been published is remembered in data/publish-state.json: a hash per
-row in D1, and the keys of the PDFs in R2. D1 stores the matching revision, so a
-lost or outdated state file is noticed and answered with a full upload.
+row in D1. D1 stores the matching revision, so a lost or outdated state file is
+noticed and answered with a full upload.
 """
 
 import json
@@ -15,19 +15,15 @@ from pathlib import Path
 import httpx
 from django.conf import settings
 
-from core.models import DocumentVersion
-
 WORKER_DIR = settings.BASE_DIR / "worker"
 STATE_FILE = settings.DATA_DIR / "publish-state.json"
 DATABASE = "klubbat"
-BUCKET = "klubbat-originals"
 
 # Limits of Cloudflare's free plan.
 MAX_FILES = 20_000
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_DATABASE_BYTES = 500_000_000
 MAX_ROWS_PER_DAY = 100_000
-MAX_BUCKET_BYTES = 10_000_000_000
 # D1 stores the exported SQL with the search index on top: measured 294 MB for 180 MB.
 DATABASE_BYTES_PER_SQL_BYTE = 1.7
 
@@ -68,7 +64,7 @@ def check_login() -> None:
 def load_state() -> dict:
     if STATE_FILE.is_file():
         return json.loads(STATE_FILE.read_text())
-    return {"database": None, "files": []}
+    return {"database": None}
 
 
 def save_state(state: dict) -> None:
@@ -101,36 +97,6 @@ def database_info() -> dict:
 def upload_database(path: Path) -> None:
     """Run the SQL file. D1 undoes all of it if any statement fails."""
     wrangler("d1", "execute", DATABASE, "--remote", "--yes", "--file", str(path))
-
-
-# --- R2 --------------------------------------------------------------------
-
-
-def stored_files() -> dict[str, int]:
-    """The preserved PDFs: R2 key (the path below data/originals/) -> bytes."""
-    versions = DocumentVersion.objects.exclude(stored_path="").values_list("stored_path", flat=True)
-    files = {}
-    for key in set(versions):
-        path = settings.ORIGINALS_DIR / key
-        if path.is_file():
-            files[key] = path.stat().st_size
-    return files
-
-
-def upload_files(keys: list[str], state: dict, report) -> None:
-    """Upload PDFs in batches, so an interrupted upload continues where it was.
-    A key is the hash of the file's content, so a file is never replaced."""
-    listing = WORKER_DIR / "build" / "upload.json"
-    batch = 100
-    for start in range(0, len(keys), batch):
-        part = keys[start : start + batch]
-        listing.write_text(json.dumps([{"key": k, "file": str(settings.ORIGINALS_DIR / k)} for k in part]))
-        wrangler(
-            "r2", "bulk", "put", BUCKET, "--remote", "--filename", str(listing), "--content-type", "application/pdf"
-        )
-        state["files"] = sorted({*state["files"], *part})
-        save_state(state)
-        report(f"  {start + len(part)} of {len(keys)} PDFs")
 
 
 # --- Worker and static files -----------------------------------------------

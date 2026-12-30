@@ -29,7 +29,7 @@
 <footer>
     <p>Möteshandlingar från Uppsala kommun och Stockholms stad (allmänna handlingar,
     källor: uppsala.se och meetingspublic.stockholm.se).
-    Varje träff länkar till originalkällan och den bevarade kopian med sidrefer.</p>
+    {% if published %}Varje träff länkar till originaldokumentet hos kommunen, med sidhänvisning.{% else %}Varje träff länkar till originalkällan och den bevarade kopian med sidrefer.{% endif %}</p>
 </footer>
 </body>
 </html>
