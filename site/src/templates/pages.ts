@@ -77,7 +77,11 @@ ${
   ${meeting.agenda.map(
     (item) => html`
   <li>
-    ${item.number !== null && html`<a href="${url.agendaItem(item.id)}">Punkt ${range(item.number, item.numberEnd)}</a>: `}${item.title}
+    ${
+      item.number !== null
+        ? html`<a href="${url.agendaItem(item.id)}">Punkt ${range(item.number, item.numberEnd)}</a>: ${item.title}`
+        : html`<a href="${url.agendaItem(item.id)}">${item.title}</a>`
+    }
     ${item.dnr && html`<span class="dnr">dnr ${item.dnr}</span>`}
     ${item.decisions.map((decision) => agendaDecision(decision, item.id, item.decisions.length > 1))}
     ${voteChips(item.votes)}
