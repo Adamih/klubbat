@@ -1,6 +1,6 @@
-// Translate user input into a safe FTS5 MATCH expression. A port of
-// search/query.py: only word characters, trailing * and "phrases" survive, so
-// input cannot inject MATCH grammar.
+// Translate user input into a safe FTS5 MATCH expression: only word characters,
+// trailing * and "phrases" survive, so input cannot inject MATCH grammar.
+// Phrases and prefixes are matched as written, other words in all their forms.
 
 const TOKEN = /[\p{L}\p{N}_]+/gu;
 const TOKEN_STAR = /([\p{L}\p{N}_]+)\*/gu;

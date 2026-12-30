@@ -14,10 +14,9 @@ kommunerna, och de bevarade kopiorna i `data/originals/` finns bara lokalt.
 `manage.py check_links` visar om någon länk har slutat fungera. Tidigare kod för
 att lägga PDF:erna i R2 finns i git (commit 93919db).
 
-All HTML renderas av Djangos mallar (`website/publish.py`). Workern filtrerar,
-bläddrar och fyller i avsnitten `<!--slot:namn-->`. Sökresultaten är undantaget:
-`src/search.ts` motsvarar `_results.html`, och `src/forms.ts`, `src/query.ts`
-och `src/search.ts` motsvarar modulerna i `search/`. Ändras de ska båda ändras.
+HTML:en renderas av Djangos mallar (`publishing/export.py`), utom sökresultaten
+som renderas i `src/search.ts`. Workern filtrerar, bläddrar och fyller i sidskalen
+vid `<!--slot:namn-->`. `schema.sql` används både av exporten och av testerna.
 
 ## Publicera
 
@@ -34,20 +33,23 @@ radskrivningar per dygn).
 
 Kommandot avbryter innan något laddats upp om webbplatsen inte ryms i
 gratisplanen: 20 000 filer, 25 MB per fil, 500 MB databas och 100 000
-skrivna rader per dygn. Gränserna står i `website/cloudflare.py`.
+skrivna rader per dygn. Gränserna står i `publishing/cloudflare.py`.
 
 ## Köra lokalt
 
 ```bash
-.venv/bin/python manage.py export_site       # i projektroten: skriver worker/build/
-cd worker && npm install
-npx wrangler d1 execute klubbat --local --yes --file build/database.sql
-npx wrangler dev --port 8787
+.venv/bin/python manage.py preview               # i projektroten: bygger och startar http://localhost:8787/
+.venv/bin/python manage.py preview --no-build    # visar det senaste bygget
 ```
+
+Ändringar i `src/` syns direkt medan den kör. Ändrade mallar, stilar och data
+kräver ett nytt bygge.
 
 ## Kontroller
 
 ```bash
 npm run check                                # typer
-../.venv/bin/python test/parity.py           # samma svar som Django (kräver wrangler dev)
+npm test                                     # kör Workern mot en liten databas i minnet
+npm run --silent evaluate > ../docs/search_evaluation.md   # hur väl ordformerna träffar (kräver preview)
+../.venv/bin/python ../manage.py check_site [URL]          # jämför en webbplats i drift med senaste bygget
 ```

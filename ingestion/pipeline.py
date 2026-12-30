@@ -582,28 +582,6 @@ def retry_failed(run: IngestionRun, *, document_id: int | None = None, process: 
     return stats
 
 
-def rebuild_search_index() -> dict:
-    """Rebuild the document-level FTS index from stored version markdown."""
-    from django.db import connection
-
-    with connection.cursor() as cursor:
-        cursor.execute("DELETE FROM search_documentfts")
-        cursor.execute(
-            """
-            INSERT INTO search_documentfts(rowid, title, text, document_id, version_id)
-            SELECT dv.id, d.title, dv.markdown, d.id, dv.id
-            FROM core_documentversion dv
-            JOIN core_document d ON d.id = dv.document_id
-            WHERE dv.markdown != ''
-            """
-        )
-        cursor.execute("SELECT COUNT(*) FROM search_documentfts")
-        fts_rows = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM core_documentversion WHERE markdown != ''")
-        version_rows = cursor.fetchone()[0]
-    return {"fts_rows": fts_rows, "indexed_versions": version_rows}
-
-
 def backup_database(dest_dir: Path, include_originals: bool = False, include_derived: bool = True) -> dict:
     """SQLite online backup (WAL-safe) plus copies of the original documents and
     the derived extraction cache (IR sidecars: expensive to regenerate)."""

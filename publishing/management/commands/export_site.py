@@ -3,7 +3,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
-from website import publish
+from publishing import export
 
 
 class Command(BaseCommand):
@@ -14,8 +14,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         out = options["out"]
-        assets = publish.export_assets(out / "public")
-        database = publish.export_database(out / "database.sql")
+        assets = export.export_assets(out / "public")
+        database = export.export_database(out / "database.sql")
         for path in assets["missing"]:
             self.stderr.write(f"Link to a page that does not exist: {path}")
         self.stdout.write(

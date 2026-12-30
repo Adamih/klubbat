@@ -1,0 +1,21 @@
+
+DROP TABLE IF EXISTS meta;
+DROP TABLE IF EXISTS vocab;
+DROP TABLE IF EXISTS fts;
+DROP TABLE IF EXISTS chunk;
+DROP TABLE IF EXISTS doc;
+DROP TABLE IF EXISTS doc_meeting;
+DROP TABLE IF EXISTS doc_topic;
+DROP TABLE IF EXISTS page;
+DROP TABLE IF EXISTS vote_row;
+DROP TABLE IF EXISTS decision_row;
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE VIRTUAL TABLE fts USING fts5(title, text, tokenize='unicode61 remove_diacritics 0');
+CREATE VIRTUAL TABLE vocab USING fts5vocab('fts', 'row');
+CREATE TABLE chunk(version_id INTEGER, seq INTEGER, text TEXT, PRIMARY KEY(version_id, seq)) WITHOUT ROWID;
+CREATE TABLE doc(version_id INTEGER PRIMARY KEY, id INTEGER, title TEXT, doc_type TEXT, type_label TEXT, source_url TEXT, meeting_text TEXT, has_votes INTEGER);
+CREATE TABLE doc_meeting(version_id INTEGER, meeting_id INTEGER, body_id INTEGER, authority_id INTEGER, date TEXT, PRIMARY KEY(version_id, meeting_id)) WITHOUT ROWID;
+CREATE TABLE doc_topic(version_id INTEGER, topic_id INTEGER, PRIMARY KEY(version_id, topic_id)) WITHOUT ROWID;
+CREATE TABLE page(version_id INTEGER, number INTEGER, text TEXT, PRIMARY KEY(version_id, number)) WITHOUT ROWID;
+CREATE TABLE vote_row(id INTEGER PRIMARY KEY, date TEXT, version_id INTEGER, sequence INTEGER, type TEXT, authorities TEXT, parties TEXT, records INTEGER, html TEXT);
+CREATE TABLE decision_row(id INTEGER PRIMARY KEY, date TEXT, version_id INTEGER, sequence INTEGER, type TEXT, authorities TEXT, html TEXT);

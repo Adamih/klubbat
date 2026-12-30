@@ -4,7 +4,6 @@ import hashlib
 from types import SimpleNamespace
 
 import pytest
-from django.db import connection
 from django.utils import timezone
 
 from core.models import Document, DocumentPage, DocumentVersion, IngestionRun
@@ -83,20 +82,6 @@ def test_sidecar_cache_reuses_extraction(stored_version, settings):
     assert version.processing_status == DocumentVersion.Status.PROCESSED
     assert version.markdown.strip()
     assert (settings.DERIVED_DIR / f"{version.sha256}.ir.json").is_file()
-
-
-def test_fts_stays_in_sync(stored_version):
-    document, version = stored_version
-    run = pipeline.begin_run("test")
-    pipeline.process_versions(run=run, version_ids=[version.id])
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT COUNT(*) FROM search_documentfts")
-        fts_rows = cursor.fetchone()[0]
-    assert fts_rows == 1
-    pipeline.rebuild_search_index()
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT COUNT(*) FROM search_documentfts")
-        assert cursor.fetchone()[0] == fts_rows
 
 
 def test_changed_bytes_create_new_version(source_tree, pdf_bytes, settings):

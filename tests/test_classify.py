@@ -1,11 +1,10 @@
 """Topic classification (stage D): examples, generated predictions, and UI."""
 
 import pytest
-from django.urls import reverse
 
 from core.models import Decision, Document, DocumentVersion, LabelledExample, Tag, Topic
 from ingestion import classify, pipeline
-from search import service
+from publishing import rows
 
 pytestmark = pytest.mark.django_db
 
@@ -217,22 +216,18 @@ def test_search_topic_filter(stored_version, classified):
     )
     pipeline.classify_content(run=pipeline.begin_run("test"))
 
-    topic = Topic.objects.get(slug="skola")
-    assert service.search("Spårvägen", topic_id=topic.pk)["total"] == 1
-    other = Topic.objects.exclude(slug="skola").first()
-    assert service.search("Spårvägen", topic_id=other.pk)["total"] == 0
+    # A document has the topics of its decisions.
+    assert list(rows.doc_topic_rows()) == [(version.pk, Topic.objects.get(slug="skola").pk)]
 
 
-def test_decisions_page_shows_topic_chips(client, stored_version, classified):
+def test_decisions_page_shows_topic_chips(listed, stored_version, classified):
     document, version = _processed(stored_version)
     _seed_decision(
         version, "Svar på motion om skolpersonal", "Kommunfullmäktige beslutar om skolresultat."
     )
     pipeline.classify_content(run=pipeline.begin_run("test"))
 
-    res = client.get(reverse("website:decisions"))
-    assert res.status_code == 200
-    content = res.content.decode()
+    content = listed("decisions")
     assert "topic-chip" in content
     assert "amne=skola" in content
 

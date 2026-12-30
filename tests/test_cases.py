@@ -145,7 +145,7 @@ def test_case_page_shows_documents_decisions_and_votes(client, source_tree, stor
     assert res.status_code == 404
 
 
-def test_case_links_on_agenda_item_document_and_feed_pages(client, source_tree, stored_version):
+def test_case_links_on_agenda_item_document_and_feed_pages(client, listed, source_tree, stored_version):
     _, _, meeting = source_tree
     document, version = stored_version
     document.doc_type = "protokoll"
@@ -174,12 +174,10 @@ def test_case_links_on_agenda_item_document_and_feed_pages(client, source_tree, 
     assert "Ärende:" in content
     assert case.get_absolute_url() in content
 
-    res = client.get(reverse("website:decisions"))
-    content = res.content.decode()
-    assert case.get_absolute_url() in content
+    assert case.get_absolute_url() in listed("decisions")
 
 
-def test_same_dnr_in_two_municipalities_is_two_cases(client, source_tree, stored_version):
+def test_same_dnr_in_two_municipalities_is_two_cases(client, listed, source_tree, stored_version):
     document, version = stored_version
     document.doc_type = "protokoll"
     document.save(update_fields=["doc_type"])
@@ -199,7 +197,7 @@ def test_same_dnr_in_two_municipalities_is_two_cases(client, source_tree, stored
     assert not ours.case_documents.exists()
     page = client.get(theirs.get_absolute_url()).content.decode()
     assert "cykelbanor" in page and "Saturnus" not in page
-    feed = client.get(reverse("website:decisions")).content.decode()
+    feed = listed("decisions")
     assert ours.get_absolute_url() in feed and theirs.get_absolute_url() not in feed
 
 

@@ -4,3 +4,22 @@ uv = "latest"
 
 [settings]
 python.uv_venv_auto = true
+
+[tasks.dev]
+description = "Build the public site and run it on http://localhost:8787/"
+run = ".venv/bin/python manage.py preview"
+
+[tasks.test]
+description = "Run all tests"
+depends = ["test:*"]
+
+[tasks."test:python"]
+run = ".venv/bin/python -m pytest -q"
+
+[tasks."test:worker"]
+dir = "worker"
+run = ["npm run check", "npm test"]
+
+[tasks.publish]
+description = "Publish the site to Cloudflare"
+run = ".venv/bin/python manage.py publish"

@@ -103,7 +103,7 @@ def parsed_protocol(source_tree, stored_version):
 
 
 @pytest.mark.django_db
-def test_pages_follow_the_title_not_the_paragraph_number(client, parsed_protocol):
+def test_pages_follow_the_title_not_the_paragraph_number(client, listed, parsed_protocol):
     meeting, right, wrong = parsed_protocol
     decision, vote = Decision.objects.get(), Vote.objects.get()
     assert decision.agenda_item == right
@@ -115,7 +115,7 @@ def test_pages_follow_the_title_not_the_paragraph_number(client, parsed_protocol
     assert text not in client.get(reverse("website:agenda-item", args=[wrong.pk])).content.decode()
     page = client.get(reverse("website:meeting-detail", args=[meeting.pk])).content.decode()
     assert page.index("Svar på motion om badhus") < page.index(text) < page.index("Landsbygdsprogram")
-    page = client.get(reverse("website:decisions")).content.decode()
+    page = listed("decisions")
     assert reverse("website:agenda-item", args=[right.pk]) in page
 
 

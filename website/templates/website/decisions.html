@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Beslut</h1>
 <p class="meta">
-    <!--slot:total-->{{ total }}<!--/slot:total--> beslut i aktuella dokumentversioner. Besluten är utplockade ur
+    <!--slot:total--> beslut i aktuella dokumentversioner. Besluten är utplockade ur
     protokollens "Beslut"-block per §-ärende — de flesta fattas utan omröstning; röstningar
     länkas där de finns.
 </p>
@@ -15,7 +15,7 @@
             <select name="kommun">
                 <option value="">Alla</option>
                 {% for authority in authority_options %}
-                <option value="{{ authority.slug }}" {% if selected.kommun == authority %}selected{% endif %}>{{ authority.name }}</option>
+                <option value="{{ authority.slug }}">{{ authority.name }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -23,7 +23,7 @@
             <select name="typ">
                 <option value="">Alla</option>
                 {% for code, label in outcome_options %}
-                <option value="{{ code }}" {% if selected.typ == code %}selected{% endif %}>{{ label }}</option>
+                <option value="{{ code }}">{{ label }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -31,7 +31,7 @@
             <select name="ar">
                 <option value="">Alla</option>
                 {% for y in year_options %}
-                <option value="{{ y }}" {% if selected.ar == y %}selected{% endif %}>{{ y }}</option>
+                <option value="{{ y }}">{{ y }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -40,12 +40,7 @@
     <a class="reset" href="{% url 'website:decisions' %}">Rensa</a>
 </form>
 
-<ul class="decision-list"><!--slot:rows-->
-    {% for row in rows %}
-    {% include "website/_decision_row.html" %}
-    {% empty %}
-    <li class="notice">Inga beslut matchar filtret.</li>
-    {% endfor %}
-<!--/slot:rows--></ul>
-<!--slot:pagination-->{% include "website/_pagination.html" %}<!--/slot:pagination-->
+{% if not published %}{% include "website/_worker_note.html" %}{% endif %}
+<ul class="decision-list"><!--slot:rows--></ul>
+<!--slot:pagination-->
 {% endblock %}

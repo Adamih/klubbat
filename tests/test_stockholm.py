@@ -327,7 +327,7 @@ def test_heading_page_is_not_the_table_of_contents(stockholm_protocol):
     assert find_heading_page(stockholm_protocol.pk, 2, "Taxa för avfall") == 2
 
 
-def test_namesakes_in_two_municipalities_have_separate_pages(client, stockholm_protocol, stored_version):
+def test_namesakes_in_two_municipalities_have_separate_pages(client, listed, stockholm_protocol, stored_version):
     pipeline.extract_votes(run=pipeline.begin_run("test"))
     _, uppsala_version = stored_version
     other = Vote.objects.create(document_version=uppsala_version, sequence=1, agenda_title="Uppsalas ärende")
@@ -347,7 +347,7 @@ def test_namesakes_in_two_municipalities_have_separate_pages(client, stockholm_p
     assert reverse("website:member", args=["stockholms-stad", "anna-ek"]) in party
     assert client.get(reverse("website:party", args=["uppsala-kommun", "m"])).status_code == 404
 
-    votes = client.get(reverse("website:votes"), {"kommun": "stockholms-stad"}).content.decode()
+    votes = listed("votes", "stockholms-stad")
     assert "Taxa för avfall" in votes and "Uppsalas ärende" not in votes
-    everything = client.get(reverse("website:votes")).content.decode()
+    everything = listed("votes")
     assert "Taxa för avfall" in everything and "Uppsalas ärende" in everything

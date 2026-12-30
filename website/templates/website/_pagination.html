@@ -1,7 +1,0 @@
-{% if page_count > 1 %}
-<nav class="pagination" aria-label="Sidor">
-    {% if page > 1 %}<a href="?{% if base_qs %}{{ base_qs }}&amp;{% endif %}sida={{ page|add:"-1" }}" rel="prev">Föregående</a>{% endif %}
-    <span>Sida {{ page }} av {{ page_count }}</span>
-    {% if page < page_count %}<a href="?{% if base_qs %}{{ base_qs }}&amp;{% endif %}sida={{ page|add:"1" }}" rel="next">Nästa</a>{% endif %}
-</nav>
-{% endif %}

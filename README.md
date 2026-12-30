@@ -19,7 +19,9 @@ uv sync                                    # installera beroenden (--group dev f
 uv run python manage.py migrate            # skapa SQLite-databasen (data/db.sqlite3)
 uv run python manage.py seed_sources       # idempotent: skapa Authority/Body-rader
 uv run python manage.py backfill --year 2025   # hämta + extrahera ett helt år
-uv run python manage.py runserver          # http://127.0.0.1:8000/
+uv run python manage.py runserver          # http://127.0.0.1:8000/ (admin och sidor, utan sök)
+(cd worker && npm install)                 # kräver Node; behövs för sök, listor och publicering
+mise run dev                               # http://localhost:8787/ (hela webbplatsen)
 ```
 
 Skapa en adminanvändare för /admin/: `uv run python manage.py createsuperuser`.
@@ -28,6 +30,20 @@ Under OCR skriver Tesseract `Empty page!!` till stderr för sidor utan text
 (tomma sidor, kartor, bilder). Det är ofarligt; verkliga extraktionsfel syns
 i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 `... backfill --year 2025 2> >(grep -v 'Empty page!!' >&2)`.
+
+## Så hänger delarna ihop
+
+- **Python (Django)** samlar in, tolkar och lagrar allt, har admin och bygger
+  alla sidor.
+- **TypeScript (`worker/`)** söker och fyller i listorna Röstningar och Beslut.
+  Den koden finns bara där.
+
+`mise run dev` bygger webbplatsen och kör den på den egna datorn precis som hos
+Cloudflare. Bygget tar ungefär en minut; `manage.py preview --no-build` visar
+det senaste bygget direkt. Ändras bara en mall går det fortare att titta med
+`runserver`, där sidorna renderas direkt men sök och listor är tomma.
+
+`mise run test` kör testerna för båda delarna.
 
 ## Kommandon
 
@@ -42,8 +58,9 @@ i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 | `build_cases` | Bygg ärendesidor: länka dokument till ärenden via diarienummer och para interpellationer/frågor via titlar. Idempotent; bygger om alla länkar. Körs automatiskt i `backfill`/`ingest_recent`. |
 | `classify_content [--force]` | Ämnestaggar beslut och initiativ per policyområde (närmaste-centroid över svenska menings-embeddings). Märkta exempel i admin vägleder klassificeraren; ändrade exempel uppdaterar taggarna vid nästa körning. Körs automatiskt i `backfill`/`ingest_recent`. |
 | `retry_failed` | Ladda om misslyckade nedladdningar, köa om misslyckad extraktion. |
-| `rebuild_search_index` | Bygg om FTS5-index från versionernas markdown. |
+| `preview [--no-build]` | Bygg den publika webbplatsen och kör den lokalt, med sök och listor. |
 | `export_site` | Skriv den publika webbplatsens filer och databas till `worker/build/` utan att ladda upp något. |
+| `check_site [URL] [--sample N]` | Kontrollera att en webbplats i drift visar de sidor som senast byggdes här, och att sök och listor svarar. |
 | `check_links [--sample N]` | Kontrollera att länkarna till kommunernas PDF:er fungerar, och om någon fil har ändrats. |
 | `publish [--dry-run]` | Publicera webbplatsen till Cloudflare; laddar bara upp det som ändrats. Se `worker/README.md`. |
 | `backup_database [--originals] [--no-derived]` | SQLite-onlinebackup (WAL-säkert) till `backups/`, inklusive `data/derived/` (IR-cachen: markdown + per-sidig text). |
@@ -89,8 +106,7 @@ dyra att återskapa) kopieras som standard till `backups/derived-<tidsstämpel>/
 3. `--originals`-kopieras tillbaka: `cp -a backups/originals-<stamp>/. data/originals/`. Kopiera på samma sätt
    tillbaka `backups/derived-<stamp>/` till `data/derived/` för att slippa
    göra om OCR.
-4. Starta servern och kör `uv run python manage.py rebuild_search_index` om
-   sökindex och chunks inte längre matchar (koll: sidan /status/).
+4. Kör `uv run python manage.py migrate` om kopian är äldre än koden.
 
 ## Arkitektur
 
@@ -102,10 +118,10 @@ dyra att återskapa) kopieras som standard till `backups/derived-<tidsstämpel>/
 | IR-extraktion | `ingestion/ir.py` — xberg renderar PDF till strukturerad markdown (rubrikträd, tabeller, sidtext), OCR via tesseract (swe), sidecar-JSON i `data/derived/` |
 | Pipeline | `ingestion/pipeline.py` — orkestrering, korta transaktioner, locking, versionering |
 | Parsning (stage C) | `ingestion/protocols.py` väljer parser per kommun: `ingestion/votes.py` + `ingestion/decisions.py` (Uppsala, grammatik över plattad markdown) eller `ingestion/stockholm.py` (rubrikstyrd); `ingestion/agenda_links.py` — kopplar beslut och röstningar till mötets ärendepunkter via titlar; `ingestion/cases.py` — ärendestygning via diarienummer |
-| Sök | `search/` — FTS5 per dokumentversion (unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `search/forms.py`, sidreferens per träff, escapade snippet-markeringar |
-| Webb | `website/` — serverrenderade mallar + HTMX; Sök, Möten, Mötesdetalj, Dokumentdetalj (markdown), Versioner, Status |
+| Sök | `worker/src/` — FTS5 per dokument (`worker/schema.sql`; unicode61, diakriter bevarade), BM25 med titelvikt, svenska ordformer via `forms.ts`, sidreferens per träff, escapade snippet-markeringar |
+| Webb | `website/` — Djangomallar + HTMX; Möten, Mötesdetalj, Dokumentdetalj (markdown), Versioner, Status |
 | AI (BYO-modell) | `static/js/ai.js` + Inställningar-sidan — sammanfattning direkt från webbläsaren |
-| Publicering | `website/publish.py` (export), `website/static_pages.py` (sidor), `website/cloudflare.py` (uppladdning), `worker/` (sök och listor på Cloudflare) |
+| Publicering | `publishing/` — `export.py` och `rows.py` (databas och sidskal), `static_pages.py` (sidor), `cloudflare.py` (uppladdning) |
 | Admin | `core/admin.py` — inspektion, metadata, retry-åtgärder |
 
 ## Ämnesklassificering (stage D)

@@ -27,8 +27,8 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "core",
     "ingestion",
-    "search",
     "website",
+    "publishing",
 ]
 
 MIDDLEWARE = [

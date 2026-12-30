@@ -5,14 +5,14 @@
 <form id="search-form" method="get" action="{% url 'website:search' %}"
       hx-get="{% url 'website:search' %}" hx-target="#results" hx-select="#results"
       hx-swap="outerHTML" hx-push-url="true" hx-trigger="submit, change">
-    <input type="search" name="q" value="{{ query }}" placeholder="Sökord, &quot;fras&quot; eller prefix*">
+    <input type="search" name="q" value="" placeholder="Sökord, &quot;fras&quot; eller prefix*">
     <fieldset class="filters">
         <legend>Filter</legend>
         <label>Dokumenttyp
             <select name="typ">
                 <option value="">Alla</option>
                 {% for value, label in doc_types %}
-                <option value="{{ value }}" {% if selected.typ == value %}selected{% endif %}>{{ label }}</option>
+                <option value="{{ value }}">{{ label }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -20,7 +20,7 @@
             <select name="myndighet">
                 <option value="">Alla</option>
                 {% for a in authorities %}
-                <option value="{{ a.pk }}" {% if selected.myndighet == a.pk %}selected{% endif %}>{{ a.name }}</option>
+                <option value="{{ a.pk }}">{{ a.name }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -28,26 +28,27 @@
             <select name="organ">
                 <option value="">Alla</option>
                 {% for b in bodies %}
-                <option value="{{ b.pk }}" {% if selected.organ == b.pk %}selected{% endif %}>{{ b.name }} — {{ b.authority.name }}</option>
+                <option value="{{ b.pk }}">{{ b.name }} — {{ b.authority.name }}</option>
                 {% endfor %}
             </select>
         </label>
-        <label>Från <input type="date" name="fran" value="{{ selected.fran|default_if_none:"" }}"></label>
-        <label>Till <input type="date" name="till" value="{{ selected.till|default_if_none:"" }}"></label>
+        <label>Från <input type="date" name="fran" value=""></label>
+        <label>Till <input type="date" name="till" value=""></label>
         <label>Ämne
             <select name="amne">
                 <option value="">Alla</option>
                 {% for t in topics %}
-                <option value="{{ t.slug }}" {% if selected.amne == t.slug %}selected{% endif %}>{{ t.label }}</option>
+                <option value="{{ t.slug }}">{{ t.label }}</option>
                 {% endfor %}
             </select>
         </label>
         <label class="check">Har röstning
-            <input type="checkbox" name="rostning" value="1" {% if selected.rostning %}checked{% endif %}>
+            <input type="checkbox" name="rostning" value="1">
         </label>
     </fieldset>
     <button type="submit">Sök</button>
     <a class="reset" href="{% url 'website:search' %}">Rensa</a>
 </form>
-<!--slot:results-->{% include "website/_results.html" %}<!--/slot:results-->
+{% if not published %}{% include "website/_worker_note.html" %}{% endif %}
+<!--slot:results-->
 {% endblock %}

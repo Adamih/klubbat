@@ -1,6 +1,13 @@
 // Swedish word forms: expand search words to the inflections in the index.
-// A port of search/forms.py, which explains the rules; keep the two in step.
-// test/parity.py checks them against each other over the whole index.
+//
+// The index keeps the exact words, so snippets, phrases and page references are
+// unaffected. When searching, a word is replaced by every indexed term that
+// shares a stem with it (detaljplan -> detaljplanen, detaljplaner, ...).
+// Compounds (detaljplaneprocess) are different words; users reach them with a
+// trailing *.
+//
+// Snowball does the stemming, with corrections for where it joins too much
+// (lärare/lära, trygghet/trygg) or too little (skola/skolan, bostad/bostäder).
 
 import { stemWord } from "./stem.ts";
 
@@ -11,6 +18,8 @@ export const MAX_ENDING_CHARS = 14;
 const SINGULAR = "(?:|s|n|ns|en|ens)";
 const PLURAL = "(?:ar|ars|arna|arnas|er|ers|erna|ernas)";
 
+// Nouns whose stem itself changes in the plural. Matched at the end of the word,
+// so compounds follow along (innerstad/innerstäder).
 const CHANGING_STEMS = (
   [
     ["stad", "städ"],
@@ -25,6 +34,8 @@ const CHANGING_STEMS = (
   pattern: new RegExp(`^(.*)(?:${singular}${SINGULAR}|${plural}${PLURAL})$`, "su"),
 }));
 
+// Endings Snowball cuts too deep (trygghet -> trygg, lärare -> lär) or treats
+// differently from form to form (ärende/ärendet).
 const DERIVED =
   /^(?:(.{2,}het)(?:s|en|ens|er|ers|erna|ernas)?|(.{2,}[ae]nd)(?:e|es|et|ets|en|ens|ena|enas)|(.{2,}are)(?:s|n|ns)?)$/su;
 const AGENT_PLURAL = /^(.{2,}ar)nas?$/su;
@@ -57,8 +68,10 @@ export function stem(word: string, isIndexed: (term: string) => boolean): string
   const derived = DERIVED.exec(word);
   if (derived) return derived[1] ?? derived[2] ?? derived[3];
   const definite = DEFINITE_AN.exec(word);
+  // skolan is a form of skola, but detaljplan is not a form of "detaljpla".
   if (definite && isIndexed(definite[1])) return stemWord(definite[1]);
   const agent = AGENT_PLURAL.exec(word);
+  // lärarna belongs to lärare; bilarna has no "bilare" and stays with bil.
   if (agent && isIndexed(agent[1] + "e")) return agent[1] + "e";
   return stemWord(word);
 }

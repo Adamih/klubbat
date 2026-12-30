@@ -199,7 +199,7 @@ def test_agenda_item_page_shows_decision_and_votes(client, source_tree, stored_v
     assert res.status_code == 404
 
 
-def test_decisions_feed_and_filters(client, stored_version):
+def test_decisions_feed(listed, stored_version):
     document, version = stored_version
     text = (
         "§ 5 Svar på motion om utredning Beslut Kommunfullmäktige beslutar 1. att besvara "
@@ -209,17 +209,10 @@ def test_decisions_feed_and_filters(client, stored_version):
     _seed_protocol(document, version, text)
     pipeline.extract_decisions(run=pipeline.begin_run("test"), version_ids=[version.id])
 
-    res = client.get(reverse("website:decisions"))
-    content = res.content.decode()
+    content = listed("decisions")
     assert "besvara motionen med föredragningen" in content
     assert "vote-type-besvarad" in content
     assert "Visa i protokollet (s. 12)" in content  # page reference restored
-
-    res = client.get(reverse("website:decisions"), {"typ": "bifall"})
-    assert "Inga beslut matchar filtret" in res.content.decode()
-
-    res = client.get(reverse("website:decisions"), {"ar": "1999"})
-    assert "Inga beslut matchar filtret" in res.content.decode()
 
 
 def test_meeting_page_shows_decision_digest(client, source_tree, stored_version):

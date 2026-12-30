@@ -1,8 +1,9 @@
-"""Send the exported site to Cloudflare with Wrangler (see worker/README.md).
+"""Send the exported site to Cloudflare with Wrangler (see worker/README.md), or
+to Wrangler's local copy of Cloudflare, for a preview.
 
-What has been published is remembered in data/publish-state.json: a hash per
-row in D1. D1 stores the matching revision, so a lost or outdated state file is
-noticed and answered with a full upload.
+What each database holds is remembered in a file in data/: a hash per row. The
+database stores the matching revision, so a lost or outdated file is noticed and
+answered with a full upload.
 """
 
 import json
@@ -10,13 +11,15 @@ import re
 import shutil
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 from django.conf import settings
 
+from . import export
+
 WORKER_DIR = settings.BASE_DIR / "worker"
-STATE_FILE = settings.DATA_DIR / "publish-state.json"
 DATABASE = "klubbat"
 
 # Limits of Cloudflare's free plan.
@@ -30,6 +33,16 @@ DATABASE_BYTES_PER_SQL_BYTE = 1.7
 
 class PublishError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Database:
+    flag: str
+    state_file: Path
+
+
+REMOTE = Database("--remote", settings.DATA_DIR / "publish-state.json")
+LOCAL = Database("--local", settings.DATA_DIR / "preview-state.json")
 
 
 def wrangler(*args: str, show_output: bool = False) -> str:
@@ -49,54 +62,57 @@ def wrangler(*args: str, show_output: bool = False) -> str:
     return result.stdout or ""
 
 
-def check_login() -> None:
+def check_installed() -> None:
     if shutil.which("npx") is None or not (WORKER_DIR / "node_modules").is_dir():
         raise PublishError("Wrangler is not installed. Run: cd worker && npm install")
+
+
+def check_login() -> None:
     try:
         wrangler("whoami")
     except PublishError as error:
         raise PublishError("Not logged in to Cloudflare. Run: cd worker && npx wrangler login") from error
 
 
-# --- State -----------------------------------------------------------------
-
-
-def load_state() -> dict:
-    if STATE_FILE.is_file():
-        return json.loads(STATE_FILE.read_text())
-    return {"database": None}
-
-
-def save_state(state: dict) -> None:
-    temporary = STATE_FILE.with_suffix(".tmp")
-    temporary.write_text(json.dumps(state))
-    temporary.replace(STATE_FILE)
-
-
 # --- D1 --------------------------------------------------------------------
 
 
-def query(sql: str) -> list[dict]:
-    output = wrangler("d1", "execute", DATABASE, "--remote", "--json", "--command", sql)
+def query(database: Database, sql: str) -> list[dict]:
+    output = wrangler("d1", "execute", DATABASE, database.flag, "--json", "--command", sql)
     return json.loads(output[output.index("[") :])[0]["results"]
 
 
-def database_revision() -> str | None:
-    """The revision D1 holds, or None when nothing has been published there."""
-    if not query("SELECT name FROM sqlite_master WHERE name = 'meta'"):
+def _revision(database: Database) -> str | None:
+    """The revision the database holds, or None when nothing has been put there."""
+    if not query(database, "SELECT name FROM sqlite_master WHERE name = 'meta'"):
         return None
-    rows = query("SELECT value FROM meta WHERE key = 'revision'")
+    rows = query(database, "SELECT value FROM meta WHERE key = 'revision'")
     return rows[0]["value"] if rows else None
+
+
+def known_state(database: Database) -> dict | None:
+    """What the database holds, or None when that is unknown and all of it has to
+    be uploaded."""
+    if not database.state_file.is_file():
+        return None
+    state = json.loads(database.state_file.read_text())["database"]
+    if state and state["schema"] == export.schema_version() and state["revision"] == _revision(database):
+        return state
+    return None
+
+
+def update_database(database: Database, path: Path, state: dict) -> None:
+    """Run the SQL file, and remember the state it leads to. D1 undoes all of the
+    file if any statement fails."""
+    wrangler("d1", "execute", DATABASE, database.flag, "--yes", "--file", str(path))
+    temporary = database.state_file.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"database": state}))
+    temporary.replace(database.state_file)
 
 
 def database_info() -> dict:
     """Among others database_size (bytes) and rows_written_24h."""
     return json.loads(wrangler("d1", "info", DATABASE, "--json"))
-
-
-def upload_database(path: Path) -> None:
-    """Run the SQL file. D1 undoes all of it if any statement fails."""
-    wrangler("d1", "execute", DATABASE, "--remote", "--yes", "--file", str(path))
 
 
 # --- Worker and static files -----------------------------------------------

@@ -5,7 +5,7 @@ from django.urls import reverse
 
 from core.models import AgendaItem, DocumentAssociation, DocumentVersion, Vote, VoteRecord
 from ingestion import pipeline, votes
-from search import service
+from publishing import rows
 
 pytestmark = pytest.mark.django_db
 
@@ -364,29 +364,19 @@ def test_document_detail_without_votes_hides_section(client, stored_version):
     assert '<section class="votes">' not in res.content.decode()
 
 
-def test_votes_page_lists_votes_and_filters(client, stored_version):
+def test_vote_rows_hold_what_the_list_filters_on(stored_version):
     document, version = _processed_version(stored_version)
-    _seed_markdown(document, version, f"Omröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
+    text = f"Med 6 ja-röster mot 2 nej-röster beslutades bifall.\nOmröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}"
+    _seed_markdown(document, version, text)
+    assert [row[-1] for row in rows.doc_rows()] == [0]  # no votes yet
     pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
+    assert [row[-1] for row in rows.doc_rows()] == [1]
 
-    res = client.get(reverse("website:votes"))
-    assert res.status_code == 200
-    content = res.content.decode()
-    assert document.title in content
-    assert "Socialdemokraterna" in content  # party options + strip labels
-    assert 'href="/dokument/' in content
-
-    # Party filter: the vote has both S and M records; C has none.
-    res_s = client.get(reverse("website:votes"), {"parti": "S"})
-    assert document.title in res_s.content.decode()
-    res_c = client.get(reverse("website:votes"), {"parti": "C"})
-    assert "Inga röstningar matchar filtret" in res_c.content.decode()
-
-    # Year filter follows the meeting date (2025-01-27 in the fixture).
-    res_year = client.get(reverse("website:votes"), {"ar": "2025"})
-    assert document.title in res_year.content.decode()
-    res_old = client.get(reverse("website:votes"), {"ar": "2024"})
-    assert "Inga röstningar matchar filtret" in res_old.content.decode()
+    [(pk, date, version_id, _, vote_type, authorities, parties, records, html)] = rows.vote_rows()
+    assert (pk, date, version_id) == (Vote.objects.get().pk, "2025-01-27", version.pk)
+    assert (vote_type, authorities, records) == ("bifall", ",uppsala-kommun,", 8)
+    assert ",S," in parties and ",M," in parties and ",C," not in parties
+    assert document.title in html and "vote-type-bifall" in html and 'href="/dokument/' in html
 
 
 def test_meeting_detail_shows_vote_chip(client, stored_version, source_tree):
@@ -414,51 +404,6 @@ def test_meeting_detail_without_votes_has_no_chip(client, stored_version, source
     res = client.get(reverse("website:meeting-detail", args=[meeting.pk]))
     assert res.status_code == 200
     assert "vote-chip" not in res.content.decode()
-
-
-def test_search_service_has_votes_filter(stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(document, version, "Spårvägen till Stenhagen behandlades vid mötet.")
-    assert service.search("Spårvägen", has_votes=None)["total"] == 1
-    assert service.search("Spårvägen", has_votes=True)["total"] == 0
-
-    _seed_markdown(document, version, f"Spårvägen till Stenhagen behandlades vid mötet.\nOmröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-    assert service.search("Spårvägen", has_votes=True)["total"] == 1
-    assert service.search("Spårvägen", has_votes=False)["total"] == 1
-
-
-def test_search_view_vote_filter_checkbox(client, stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(document, version, "Spårvägen till Stenhagen behandlades vid mötet.")
-
-    res = client.get(reverse("website:search"), {"q": "Spårvägen", "rostning": "1"})
-    assert res.status_code == 200
-    content = res.content.decode()
-    assert "Har röstning" in content
-    assert 'name="rostning" value="1" checked' in content
-
-    _seed_markdown(document, version, f"Spårvägen till Stenhagen behandlades vid mötet.\nOmröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}")
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-    res = client.get(reverse("website:search"), {"q": "Spårvägen", "rostning": "1"})
-    assert document.title in res.content.decode()
-
-
-def test_votes_page_filters_on_vote_type(client, stored_version):
-    document, version = _processed_version(stored_version)
-    _seed_markdown(
-        document,
-        version,
-        f"Med 6 ja-röster mot 2 nej-röster beslutades bifall.\nOmröstningsdetaljer\n{JA_LIST}\n{NEJ_LIST}",
-    )
-    pipeline.extract_votes(run=pipeline.begin_run("test"), version_ids=[version.id])
-
-    res = client.get(reverse("website:votes"), {"typ": "bifall"})
-    content = res.content.decode()
-    assert document.title in content
-    assert "vote-type-bifall" in content
-    res = client.get(reverse("website:votes"), {"typ": "avslag"})
-    assert "Inga röstningar matchar filtret" in res.content.decode()
 
 
 def test_member_page_shows_voting_history(client, stored_version):

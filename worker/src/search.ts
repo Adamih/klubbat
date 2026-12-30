@@ -1,4 +1,4 @@
-// Search over the D1 index. A port of search/service.py and search_view().
+// Search over the D1 index.
 
 import type { Env, Lookup } from "./index.ts";
 import { MAX_ENDING_CHARS, type Vocabulary, wordForms } from "./forms.ts";
@@ -11,7 +11,8 @@ const MARK_START = "\u27e6"; // ⟦
 const MARK_END = "\u27e7"; // ⟧
 const NEEDLE_CHARS = 80;
 const MIN_FRAGMENT_CHARS = 40;
-// Python's \s, which differs from JavaScript's.
+// Python's \s, which differs from JavaScript's: page texts are prepared in Python
+// (normalize_for_match).
 const WS = "[\\s\\x1c-\\x1f\\x85]";
 const HEADING = new RegExp(`(?<![^\\n])${WS}*#{1,6}${WS}+`, "g");
 const SPACES = new RegExp(`${WS}+`, "g");
@@ -27,7 +28,7 @@ interface Hit {
   total: number;
 }
 
-function vocabulary(db: D1Database): Vocabulary {
+export function vocabulary(db: D1Database): Vocabulary {
   return {
     async existing(terms) {
       const sql = "SELECT term FROM vocab WHERE term IN (SELECT value FROM json_each(?1))";
@@ -193,6 +194,6 @@ export async function searchPage(env: Env, shell: string, params: URLSearchParam
   page = selectOption(page, "typ", text(params, "typ"));
   page = selectOption(page, "amne", text(params, "amne"));
   for (const name of ["myndighet", "organ"]) page = selectOption(page, name, integer(params, name)?.toString() ?? null);
-  if (text(params, "rostning") === "1") page = page.replace('name="rostning" value="1" >', 'name="rostning" value="1" checked>');
+  if (text(params, "rostning") === "1") page = page.replace('name="rostning" value="1">', 'name="rostning" value="1" checked>');
   return page;
 }

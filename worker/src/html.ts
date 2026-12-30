@@ -1,5 +1,5 @@
 // Small helpers for filling in the page shells rendered by Django
-// (website/publish.py).
+// (publishing/export.py).
 
 /** Escape text for HTML, with the same entities as Django. */
 export function escapeHtml(text: string): string {
@@ -7,11 +7,11 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => entities[char]);
 }
 
-/** Put html into the shell's empty <!--slot:name--> section. */
+/** Put html at the shell's <!--slot:name-->. */
 export function fillSlot(page: string, name: string, html: string): string {
   const marker = `<!--slot:${name}-->`;
   if (!page.includes(marker)) throw new Error(`The page shell has no slot "${name}"`);
-  return page.replace(marker, () => marker + html);
+  return page.replace(marker, () => html);
 }
 
 /** Mark the option with this value as selected in the <select> called name. */
@@ -19,9 +19,8 @@ export function selectOption(page: string, name: string, value: string | null): 
   const start = page.indexOf(`<select name="${name}">`);
   if (start < 0 || !value) return page;
   const end = page.indexOf("</select>", start);
-  const options = page.slice(start, end).replace(/ selected>/g, " >");
-  const option = `<option value="${escapeHtml(value)}" `;
-  return page.slice(0, start) + options.replace(option + ">", () => option + "selected>") + page.slice(end);
+  const option = `<option value="${escapeHtml(value)}"`;
+  return page.slice(0, start) + page.slice(start, end).replace(`${option}>`, () => `${option} selected>`) + page.slice(end);
 }
 
 /** Set the value of the <input> called name. */

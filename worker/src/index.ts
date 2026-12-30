@@ -10,7 +10,7 @@ export interface Env {
   ASSETS: Fetcher;
 }
 
-/** Written by website/publish.py. */
+/** Written by publishing/export.py. */
 export interface Lookup {
   authorities: string[];
   topics: Record<string, number>;
@@ -76,8 +76,9 @@ export default {
     }
     const url = new URL(request.url);
     // Repeated searches should not use up the daily database reads. This cache
-    // needs a custom domain; on workers.dev it stores nothing.
-    const cacheable = request.method === "GET";
+    // needs a custom domain; on workers.dev it stores nothing. A local preview
+    // should show changes at once.
+    const cacheable = request.method === "GET" && url.hostname !== "localhost";
     try {
       const hit = cacheable && (await caches.default.match(request));
       if (hit) return hit;

@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Röstningar</h1>
 <p class="meta">
-    <!--slot:total-->{{ total }} omröstning{{ total|pluralize:"ar" }}<!--/slot:total--> i aktuella dokumentversioner · <!--slot:records-->{{ total_records }}<!--/slot:records--> namngivna röster.
+    <!--slot:total--> i aktuella dokumentversioner · <!--slot:records--> namngivna röster.
     Namnlistor finns bara där röstlängd förts i protokollet; övriga visar enbart röstantal.
 </p>
 
@@ -14,7 +14,7 @@
             <select name="kommun">
                 <option value="">Alla</option>
                 {% for authority in authority_options %}
-                <option value="{{ authority.slug }}" {% if selected.kommun == authority %}selected{% endif %}>{{ authority.name }}</option>
+                <option value="{{ authority.slug }}">{{ authority.name }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -22,7 +22,7 @@
             <select name="parti">
                 <option value="">Alla</option>
                 {% for code, label in party_options %}
-                <option value="{{ code }}" {% if selected.parti == code %}selected{% endif %}>{{ label }}</option>
+                <option value="{{ code }}">{{ label }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -30,7 +30,7 @@
             <select name="typ">
                 <option value="">Alla</option>
                 {% for code, label in type_options %}
-                <option value="{{ code }}" {% if selected.typ == code %}selected{% endif %}>{{ label }}</option>
+                <option value="{{ code }}">{{ label }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -38,7 +38,7 @@
             <select name="ar">
                 <option value="">Alla</option>
                 {% for y in year_options %}
-                <option value="{{ y }}" {% if selected.ar == y %}selected{% endif %}>{{ y }}</option>
+                <option value="{{ y }}">{{ y }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -47,12 +47,7 @@
     <a class="reset" href="{% url 'website:votes' %}">Rensa</a>
 </form>
 
-<ul class="vote-list"><!--slot:rows-->
-    {% for item in votes %}
-    {% include "website/_vote_row.html" %}
-    {% empty %}
-    <li class="notice">Inga röstningar matchar filtret.</li>
-    {% endfor %}
-<!--/slot:rows--></ul>
-<!--slot:pagination-->{% include "website/_pagination.html" %}<!--/slot:pagination-->
+{% if not published %}{% include "website/_worker_note.html" %}{% endif %}
+<ul class="vote-list"><!--slot:rows--></ul>
+<!--slot:pagination-->
 {% endblock %}

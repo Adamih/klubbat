@@ -3,7 +3,7 @@ import hashlib
 from django.core.management.base import BaseCommand, CommandError
 
 from ingestion import pipeline
-from website import cloudflare, publish
+from publishing import cloudflare, export
 
 
 class Command(BaseCommand):
@@ -23,19 +23,16 @@ class Command(BaseCommand):
             raise CommandError(str(error)) from error
 
     def publish(self, dry_run, **options):
+        cloudflare.check_installed()
         cloudflare.check_login()
-        state = cloudflare.load_state()
-        published = state["database"]
-        if published and (
-            published["schema"] != publish.schema_version() or published["revision"] != cloudflare.database_revision()
-        ):
+        published = cloudflare.known_state(cloudflare.REMOTE)
+        if published is None:
             self.stdout.write("The database on Cloudflare is not the one last published from here: uploading all of it.")
-            published = None
 
         self.stdout.write("Exporting pages and data ...")
         out = cloudflare.WORKER_DIR / "build"
-        assets = publish.export_assets(out / "public")
-        database = publish.export_database(out / "database.sql", published)
+        assets = export.export_assets(out / "public")
+        database = export.export_database(out / "database.sql", published)
         for path in assets["missing"]:
             self.stderr.write(f"Link to a page that does not exist: {path}")
 
@@ -54,9 +51,7 @@ class Command(BaseCommand):
         site = cloudflare.deploy()
         if database["rows"] or published is None:
             self.stdout.write("Updating the database ...")
-            cloudflare.upload_database(out / "database.sql")
-            state["database"] = database["state"]
-            cloudflare.save_state(state)
+            cloudflare.update_database(cloudflare.REMOTE, out / "database.sql", database["state"])
         self.stdout.write("Waiting for Cloudflare to switch to the new version ...")
         cloudflare.wait_until_live(site, build)
         self.stdout.write(self.style.SUCCESS(f"Published: {site}"))
