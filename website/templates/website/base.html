@@ -20,7 +20,7 @@
         <a href="{% url 'website:decisions' %}">Beslut</a>
         <a href="{% url 'website:status' %}">Status</a>
         <a href="{% url 'website:settings' %}">Inställningar</a>
-        <a href="/admin/">Admin</a>
+        {% if not published %}<a href="/admin/">Admin</a>{% endif %}
     </nav>
 </header>
 <main>

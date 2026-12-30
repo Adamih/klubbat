@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "klubbat",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "build/public", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "klubbat",
+      "database_id": "071fffe8-04a7-49f5-b0e9-994f00516ecb"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "ORIGINALS", "bucket_name": "klubbat-originals" }
+  ]
+}

@@ -236,7 +236,14 @@ def _date_param(request, name):
         return None
 
 
-def _meeting_info_for_documents(doc_ids):
+def meeting_text(references):
+    """One line naming the meetings a search hit belongs to."""
+    if len(references) > 2:
+        return references[0] + f" +{len(references) - 1} möten"
+    return " · ".join(references) or "okänd möteskoppling"
+
+
+def meeting_info_for_documents(doc_ids):
     """Map document id -> human-readable meeting references, in meeting order."""
     info = defaultdict(list)
     associations = (
@@ -295,13 +302,9 @@ def search_view(request):
             if page > page_count and total:
                 page = page_count
                 data = run_search((page - 1) * PAGE_SIZE)
-            meeting_info = _meeting_info_for_documents([row["document_id"] for row in data["results"]])
+            meeting_info = meeting_info_for_documents([row["document_id"] for row in data["results"]])
             for row in data["results"]:
-                references = meeting_info.get(row["document_id"], [])
-                if len(references) > 2:
-                    row["meeting_text"] = references[0] + f" +{len(references) - 1} möten"
-                else:
-                    row["meeting_text"] = " · ".join(references) or "okänd möteskoppling"
+                row["meeting_text"] = meeting_text(meeting_info.get(row["document_id"], []))
                 row["doc_type_label"] = _TYPE_LABELS.get(row["doc_type"], row["doc_type"])
             results = data["results"]
 
@@ -414,6 +417,27 @@ def meeting_detail_view(request, pk):
     )
 
 
+def votes_in_order(votes):
+    """Votes for the index, newest meeting first, with what vote_rows() needs."""
+    return (
+        votes.select_related("document_version__document")
+        .prefetch_related("records", "reservations", "document_version__document__associations__meeting__body__authority")
+        .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
+        .order_by("-meeting_date", "document_version_id", "sequence", "pk")
+    )
+
+
+def vote_rows(votes):
+    """The _vote_row.html context for each vote."""
+    rows = _shape_votes(votes)
+    for row, vote in zip(rows, votes):
+        document = vote.document_version.document
+        row["document"] = document
+        association = next(iter(document.associations.all()), None)
+        row["meeting"] = association.meeting if association else None
+    return rows
+
+
 def votes_view(request):
     """Chronological index of recorded votes in current document versions."""
     authority = Authority.objects.filter(slug=request.GET.get("kommun", "").strip()).first()
@@ -423,12 +447,7 @@ def votes_view(request):
     vote_type = request.GET.get("typ", "").strip() or None
     year = _int_param(request, "ar")
 
-    votes = (
-        base_votes.select_related("document_version__document")
-        .prefetch_related("records", "reservations", "document_version__document__associations__meeting__body__authority")
-        .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
-        .order_by("-meeting_date", "document_version_id", "sequence", "pk")
-    )
+    votes = votes_in_order(base_votes)
     if party:
         votes = votes.filter(
             Exists(VoteRecord.objects.filter(vote_id=OuterRef("pk"), party_code=party))
@@ -439,12 +458,7 @@ def votes_view(request):
         votes = votes.filter(meeting_date__year=year)
 
     page_votes, pagination = _paginate(request, votes, VOTES_PER_PAGE)
-    shaped = _shape_votes(page_votes)
-    for row, vote in zip(shaped, page_votes):
-        document = vote.document_version.document
-        row["document"] = document
-        association = next(iter(document.associations.all()), None)
-        row["meeting"] = association.meeting if association else None
+    shaped = vote_rows(page_votes)
 
     party_codes = (
         VoteRecord.objects.filter(vote__document_version_id__in=current_ids)
@@ -585,16 +599,10 @@ def member_view(request, authority, slug):
     )
 
 
-def decisions_view(request):
-    """Chronological feed of parsed agenda-item decisions in current versions."""
-    authority = Authority.objects.filter(slug=request.GET.get("kommun", "").strip()).first()
-    current_ids = _current_version_ids(authority)
-    base = Decision.objects.filter(document_version_id__in=current_ids)
-    outcome = request.GET.get("typ", "").strip() or None
-    year = _int_param(request, "ar")
-
-    decisions = (
-        base.select_related("document_version__document")
+def decisions_in_order(decisions):
+    """Decisions for the feed, newest meeting first, with what decision_rows() needs."""
+    return (
+        decisions.select_related("document_version__document")
         .prefetch_related(
             "votes__document_version",
             "tags__topic",
@@ -603,15 +611,13 @@ def decisions_view(request):
         .annotate(meeting_date=Min("document_version__document__associations__meeting__date"))
         .order_by("-meeting_date", "document_version_id", "sequence", "pk")
     )
-    if outcome:
-        decisions = decisions.filter(outcome=outcome)
-    if year:
-        decisions = decisions.filter(meeting_date__year=year)
 
-    page_decisions, pagination = _paginate(request, decisions, DECISIONS_PER_PAGE)
-    cases = _cases_by_decision(page_decisions)
+
+def decision_rows(decisions):
+    """The _decision_row.html context for each decision."""
+    cases = _cases_by_decision(decisions)
     rows = []
-    for decision in page_decisions:
+    for decision in decisions:
         document = decision.document_version.document
         association = next(iter(document.associations.all()), None)
         rows.append(
@@ -624,6 +630,25 @@ def decisions_view(request):
                 "case": cases.get(decision.pk),
             }
         )
+    return rows
+
+
+def decisions_view(request):
+    """Chronological feed of parsed agenda-item decisions in current versions."""
+    authority = Authority.objects.filter(slug=request.GET.get("kommun", "").strip()).first()
+    current_ids = _current_version_ids(authority)
+    base = Decision.objects.filter(document_version_id__in=current_ids)
+    outcome = request.GET.get("typ", "").strip() or None
+    year = _int_param(request, "ar")
+
+    decisions = decisions_in_order(base)
+    if outcome:
+        decisions = decisions.filter(outcome=outcome)
+    if year:
+        decisions = decisions.filter(meeting_date__year=year)
+
+    page_decisions, pagination = _paginate(request, decisions, DECISIONS_PER_PAGE)
+    rows = decision_rows(page_decisions)
 
     year_options = [d.year for d in Meeting.objects.dates("date", "year", order="DESC")]
     return render(
