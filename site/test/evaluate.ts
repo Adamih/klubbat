@@ -4,16 +4,16 @@
 // the lists below hold the inflections a reader would accept as the same word
 // (compounds do not count). A document is relevant when it contains any of them.
 //
-// Uses the local copy of the site's database, which `manage.py preview` fills:
+// Uses the local copy of the site's database, which `npm run dev` fills:
 //   npm run --silent evaluate > ../docs/search_evaluation.md
 import { globSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { wordForms } from "../src/forms.ts";
-import { buildMatchQuery } from "../src/query.ts";
-import { vocabulary } from "../src/search.ts";
+import { wordForms } from "../src/worker/forms.ts";
+import { buildMatchQuery } from "../src/worker/query.ts";
+import { vocabulary } from "../src/worker/search.ts";
 import { asD1 } from "./d1.ts";
 
-// src/forms.ts was adjusted against the development words. The control words
+// src/worker/forms.ts was adjusted against the development words. The control words
 // were written afterwards, without looking at the index.
 const DEVELOPMENT: Record<string, string> = {
   "detaljplan": "detaljplan detaljplans detaljplanen detaljplanens detaljplaner detaljplaners detaljplanerna detaljplanernas",
@@ -101,7 +101,7 @@ const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0)
 
 console.log(`# Sökevaluering: exakta ord, prefix och ordformer
 
-Facit är handskrivna böjningsformer per ord (\`worker/test/evaluate.ts\`);
+Facit är handskrivna böjningsformer per ord (\`site/test/evaluate.ts\`);
 sammansättningar räknas inte. Varje form som finns i indexet används som sökning,
 och raden visar medelvärdet. Täckning = andel relevanta dokument som hittas,
 precision = andel träffar som är relevanta.

@@ -1,6 +1,6 @@
 # Sökevaluering: exakta ord, prefix och ordformer
 
-Facit är handskrivna böjningsformer per ord (`worker/test/evaluate.ts`);
+Facit är handskrivna böjningsformer per ord (`site/test/evaluate.ts`);
 sammansättningar räknas inte. Varje form som finns i indexet används som sökning,
 och raden visar medelvärdet. Täckning = andel relevanta dokument som hittas,
 precision = andel träffar som är relevanta.

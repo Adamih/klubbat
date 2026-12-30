@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { highlight } from "../src/search.ts";
+import { highlight } from "../src/worker/search.ts";
 import { Site } from "./site.ts";
 
 const hits = (html: string) => [...html.matchAll(/class="doc-link" href="\/dokument\/(\d+)\/"/g)].map((m) => Number(m[1]) - 100);
@@ -41,7 +41,7 @@ test("the form shows what was searched for", async () => {
   const html = await new Site().get("/", { q: 'a"b', typ: "motion", myndighet: 2, fran: "2025-01-01", till: "x", amne: "skola", rostning: 1 });
   assert.match(html, /name="q" value="a&quot;b"/);
   assert.match(html, /<option value="motion" selected>/);
-  assert.match(html, /<select name="myndighet">.*?<option value="2" selected>.*?<select name="organ">/);
+  assert.match(html, /<select name="myndighet">[^]*?<option value="2" selected>[^]*?<select name="organ">/);
   assert.match(html, /name="fran" value="2025-01-01"/);
   assert.match(html, /name="till" value=""/);
   assert.match(html, /<option value="skola" selected>/);
@@ -71,8 +71,8 @@ test("results are paged, and links keep the search", async () => {
   assert.deepEqual(pages.map((html) => hits(html).length), [20, 20, 5]);
   assert.equal(new Set(pages.flatMap(hits)).size, 45);
   assert.match(pages[1], /45 träff\(i\)ar i dokument — sida 2 av 3/);
-  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&sida=1">Föregående/);
-  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&sida=3">Nästa/);
+  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=1">Föregående/);
+  assert.match(pages[1], /href="\?q=budget&amp;typ=protokoll&amp;sida=3">Nästa/);
   assert.match(await site.get("/", { q: "budget", sida: 999 }), /sida 3 av 3/);
   for (const sida of ["x", -3, 0]) assert.match(await site.get("/", { q: "budget", sida }), /sida 1 av 3/);
 });
@@ -86,5 +86,5 @@ test("searches without words, and none at all", async () => {
 
 test("snippets lose their markdown and are escaped", () => {
   const html = highlight("**Protokoll**\n\n# Beslut\n\nAtt <i>⟦beslutar⟧</i> bifalla.");
-  assert.equal(html, "Protokoll\nBeslut\n\nAtt &lt;i&gt;<mark>beslutar</mark>&lt;/i&gt; bifalla.");
+  assert.equal(String(html), "Protokoll\nBeslut\n\nAtt &lt;i&gt;<mark>beslutar</mark>&lt;/i&gt; bifalla.");
 });

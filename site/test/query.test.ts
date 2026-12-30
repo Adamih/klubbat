@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildMatchQuery } from "../src/query.ts";
+import { buildMatchQuery } from "../src/worker/query.ts";
 
 const FORMS: Record<string, string[]> = { skola: ["skola", "skolan"] };
 const build = (input: string) => buildMatchQuery(input, async (words) => words.map((word) => FORMS[word] ?? [word]));

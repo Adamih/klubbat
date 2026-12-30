@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Site } from "./site.ts";
 
-const rows = (html: string) => [...html.matchAll(/<li>rad (\d+)<\/li>/g)].map((m) => Number(m[1]));
+const rows = (html: string) => [...html.matchAll(/class="doc-link" href="\/(?:arende|dokument)\/(\d+)\//g)].map((m) => Number(m[1]));
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
 for (const [path, perPage] of [["/beslut/", 50], ["/rostningar/", 20]] as const) {
@@ -67,6 +67,15 @@ for (const [path, perPage] of [["/beslut/", 50], ["/rostningar/", 20]] as const)
   });
 }
 
+test("decisions link to their votes, case and page in the protocol", async () => {
+  const site = new Site();
+  site.addDecision(1);
+  const html = await site.get("/beslut/");
+  assert.match(html, /href="\/dokument\/101\/#vote-9" title="Röstantal: 40 ja, 41 nej"/);
+  assert.match(html, /href="\/arenden\/uppsala-kommun\/KSN-2025-1\/"/);
+  assert.match(html, /href="\/dokument\/101\/#page-3"/);
+});
+
 test("votes by party", async () => {
   const site = new Site();
   site.addVote(1, { parties: "S,SD" });
@@ -75,5 +84,5 @@ test("votes by party", async () => {
   const html = await site.get("/rostningar/", { kommun: "uppsala-kommun", parti: "S" });
   assert.match(html, /<option value="S" selected>/);
   assert.match(html, /1 omröstning /); // one vote, with 10 named ones
-  assert.match(await site.get("/rostningar/"), /20.*2 omröstningar/);
+  assert.match(await site.get("/rostningar/"), /2 omröstningar .* 20 namngivna/);
 });

@@ -1,8 +1,11 @@
 // Search over the D1 index.
 
-import type { Env, Lookup } from "./index.ts";
+import { html, raw } from "hono/html";
+import { plainText } from "../format.ts";
+import { type Chosen, type Hit, type SearchResult, searchPage } from "../templates/lists.ts";
+import type { Options } from "../types.ts";
 import { MAX_ENDING_CHARS, type Vocabulary, wordForms } from "./forms.ts";
-import { escapeHtml, fillSlot, queryWithout, selectOption, setInput } from "./html.ts";
+import { pageLinks } from "./lists.ts";
 import { Bindings, date, integer, text } from "./params.ts";
 import { buildMatchQuery } from "./query.ts";
 
@@ -11,22 +14,9 @@ const MARK_START = "\u27e6"; // ⟦
 const MARK_END = "\u27e7"; // ⟧
 const NEEDLE_CHARS = 80;
 const MIN_FRAGMENT_CHARS = 40;
-// Python's \s, which differs from JavaScript's: page texts are prepared in Python
-// (normalize_for_match).
-const WS = "[\\s\\x1c-\\x1f\\x85]";
-const HEADING = new RegExp(`(?<![^\\n])${WS}*#{1,6}${WS}+`, "g");
-const SPACES = new RegExp(`${WS}+`, "g");
+const HEADING = /(?<![^\n])\s*#{1,6}\s+/g;
 
-interface Hit {
-  version_id: number;
-  id: number;
-  title: string;
-  type_label: string;
-  source_url: string;
-  meeting_text: string;
-  rank: number;
-  total: number;
-}
+type FoundHit = Omit<Hit, "snippet" | "page"> & { versionId: number; total: number };
 
 export function vocabulary(db: D1Database): Vocabulary {
   return {
@@ -45,15 +35,15 @@ export function vocabulary(db: D1Database): Vocabulary {
 }
 
 /** The matching documents, best first, as a CTE called matched. */
-function matchedSql(match: string, params: URLSearchParams, lookup: Lookup): [string, Bindings] {
+function matchedSql(match: string, params: URLSearchParams, options: Options): [string, Bindings] {
   const bind = new Bindings();
   const where = [`fts MATCH ${bind.add(match)}`];
   const type = text(params, "typ");
-  if (type) where.push(`d.doc_type = ${bind.add(type)}`);
+  if (type) where.push(`d.type = ${bind.add(type)}`);
   if (text(params, "rostning") === "1") where.push("d.has_votes = 1");
-  const topic = lookup.topics[text(params, "amne") ?? ""];
-  if (topic !== undefined) {
-    where.push(`EXISTS (SELECT 1 FROM doc_topic t WHERE t.version_id = f.rowid AND t.topic_id = ${bind.add(topic)})`);
+  const topic = options.topics.find((t) => t.slug === text(params, "amne"));
+  if (topic) {
+    where.push(`EXISTS (SELECT 1 FROM doc_topic t WHERE t.version_id = f.rowid AND t.topic_id = ${bind.add(topic.id)})`);
   }
   const meeting: string[] = [];
   const authority = integer(params, "myndighet");
@@ -75,16 +65,16 @@ function matchedSql(match: string, params: URLSearchParams, lookup: Lookup): [st
   return [sql, bind];
 }
 
-async function findHits(db: D1Database, match: string, params: URLSearchParams, lookup: Lookup, page: number) {
-  const [matched, bind] = matchedSql(match, params, lookup);
+async function findHits(db: D1Database, match: string, params: URLSearchParams, options: Options, page: number) {
+  const [matched, bind] = matchedSql(match, params, options);
   const run = async (number: number) => {
     const sql = `${matched}, hits AS (
       SELECT version_id, rank, COUNT(*) OVER () AS total FROM matched
       ORDER BY rank, version_id LIMIT ${PAGE_SIZE} OFFSET ${(number - 1) * PAGE_SIZE}
     )
-    SELECT h.*, d.id, d.title, d.type_label, d.source_url, d.meeting_text
+    SELECT h.version_id AS versionId, h.total, d.id, d.title, d.type, d.source_url AS sourceUrl, d.meetings
     FROM hits h JOIN doc d ON d.version_id = h.version_id ORDER BY h.rank, h.version_id`;
-    return (await db.prepare(sql).bind(...bind.values).all<Hit>()).results;
+    return (await db.prepare(sql).bind(...bind.values).all<FoundHit>()).results;
   };
   let hits = await run(page);
   if (!hits.length && page > 1) {
@@ -99,17 +89,17 @@ async function findHits(db: D1Database, match: string, params: URLSearchParams, 
 }
 
 /** Snippets are slow to build for long documents, so only for the hits shown. */
-async function findSnippets(db: D1Database, match: string, hits: Hit[]): Promise<Map<number, string>> {
+async function findSnippets(db: D1Database, match: string, hits: FoundHit[]): Promise<Map<number, string>> {
   const sql = `SELECT rowid AS id, snippet(fts, 1, '${MARK_START}', '${MARK_END}', ' … ', 24) AS snippet
-    FROM fts WHERE fts MATCH ?1 AND rowid IN (${hits.map((hit) => hit.version_id).join(",")})`;
+    FROM fts WHERE fts MATCH ?1 AND rowid IN (${hits.map((hit) => hit.versionId).join(",")})`;
   const { results } = await db.prepare(sql).bind(match).all<{ id: number; snippet: string }>();
   return new Map(results.map((row) => [row.id, row.snippet]));
 }
 
 /** Strip markdown decorations (the index holds markdown), then mark hits. */
-export function highlight(snippet: string): string {
-  const cleaned = snippet.replace(HEADING, "").replace(/[*`]+/g, "");
-  return escapeHtml(cleaned).replaceAll(MARK_START, "<mark>").replaceAll(MARK_END, "</mark>");
+export function highlight(snippet: string) {
+  const escaped = String(html`${snippet.replace(HEADING, "").replace(/[*`]+/g, "")}`);
+  return raw(escaped.replaceAll(MARK_START, "<mark>").replaceAll(MARK_END, "</mark>"));
 }
 
 /** The parts of a snippet that are long enough to locate, longest first. */
@@ -118,7 +108,7 @@ export function needles(snippet: string): string[] {
     .replaceAll(MARK_START, "")
     .replaceAll(MARK_END, "")
     .split(" … ")
-    .map((part) => [...part.replace(/[*`#]+/g, " ").replace(SPACES, " ").trim()])
+    .map((part) => [...plainText(part)])
     .filter((chars) => chars.length >= MIN_FRAGMENT_CHARS)
     .sort((a, b) => b.length - a.length)
     .map((chars) => chars.slice(0, NEEDLE_CHARS).join(""));
@@ -143,57 +133,33 @@ async function findPages(db: D1Database, snippets: Map<number, string>): Promise
   }
 }
 
-function renderHit(hit: Hit, snippet: string, page: number | undefined): string {
-  return `
-        <li class="result">
-            <a class="doc-link" href="/dokument/${hit.id}/">${escapeHtml(hit.title)}</a>
-            <div class="meta">${escapeHtml(hit.type_label)} · ${escapeHtml(hit.meeting_text)}${page ? ` · s. ${page}` : ""}</div>
-            <p class="snippet">${highlight(snippet)}</p>
-            <div class="links">
-                <a href="${escapeHtml(hit.source_url)}${page ? `#page=${page}` : ""}">PDF hos kommunen</a>
-            </div>
-        </li>`;
-}
-
-async function renderResults(env: Env, query: string, params: URLSearchParams, lookup: Lookup): Promise<string> {
-  const notice = (message: string) => `<div id="results"><p class="notice">${message}</p></div>`;
+async function findResults(db: D1Database, params: URLSearchParams, options: Options): Promise<SearchResult> {
+  const query = text(params, "q");
   if (!query) {
-    return notice("Ange sökord för att söka i protokoll, motioner och bilagor. Använd filter för att begränsa.");
+    return { notice: "Ange sökord för att söka i protokoll, motioner och bilagor. Använd filter för att begränsa." };
   }
-  const match = await buildMatchQuery(query, (words) => wordForms(words, vocabulary(env.DB)));
-  if (!match) return notice("Sökfrågan innehöll inga sökbara ord.");
+  const match = await buildMatchQuery(query, (words) => wordForms(words, vocabulary(db)));
+  if (!match) return { notice: "Sökfrågan innehöll inga sökbara ord." };
 
   const wanted = Math.min(Math.max(1, integer(params, "sida") ?? 1), 1_000_000);
-  const { hits, page, total } = await findHits(env.DB, match, params, lookup, wanted);
-  if (!hits.length) return notice(`Inga träffar för ”${escapeHtml(query)}”.`);
-  const snippets = await findSnippets(env.DB, match, hits);
-  const pages = await findPages(env.DB, snippets);
-
-  const pageCount = Math.ceil(total / PAGE_SIZE);
-  const base = queryWithout(params, "sida", "mote");
-  const link = (number: number, label: string) => `<a href="?${base}&sida=${number}">${label}</a>`;
-  return `<div id="results">
-    <p class="result-meta">${total} träff(i)ar i dokument — sida ${page} av ${pageCount}</p>
-    <ol class="results">${hits
-      .map((hit) => renderHit(hit, snippets.get(hit.version_id) ?? "", pages.get(hit.version_id)))
-      .join("")}
-    </ol>
-    <div class="pagination">
-        ${page > 1 ? link(page - 1, "Föregående") : ""}
-        ${page < pageCount ? link(page + 1, "Nästa") : ""}
-    </div>
-</div>`;
+  const { hits, page, total } = await findHits(db, match, params, options, wanted);
+  if (!hits.length) return { notice: `Inga träffar för ”${query}”.` };
+  const snippets = await findSnippets(db, match, hits);
+  const pages = await findPages(db, snippets);
+  return {
+    hits: hits.map((hit) => ({
+      ...hit,
+      snippet: highlight(snippets.get(hit.versionId) ?? ""),
+      page: pages.get(hit.versionId),
+    })),
+    total,
+    paging: { page, pageCount: Math.ceil(total / PAGE_SIZE), href: pageLinks(params) },
+  };
 }
 
-export async function searchPage(env: Env, shell: string, params: URLSearchParams, lookup: Lookup): Promise<string> {
-  const query = text(params, "q") ?? "";
-  let page = fillSlot(shell, "results", await renderResults(env, query, params, lookup));
-  page = setInput(page, "q", query);
-  page = setInput(page, "fran", date(params, "fran"));
-  page = setInput(page, "till", date(params, "till"));
-  page = selectOption(page, "typ", text(params, "typ"));
-  page = selectOption(page, "amne", text(params, "amne"));
-  for (const name of ["myndighet", "organ"]) page = selectOption(page, name, integer(params, name)?.toString() ?? null);
-  if (text(params, "rostning") === "1") page = page.replace('name="rostning" value="1">', 'name="rostning" value="1" checked>');
-  return page;
+export async function search(db: D1Database, params: URLSearchParams, options: Options) {
+  const chosen: Chosen = { q: text(params, "q"), fran: date(params, "fran"), till: date(params, "till") };
+  for (const name of ["typ", "amne", "rostning"]) chosen[name] = text(params, name);
+  for (const name of ["myndighet", "organ"]) chosen[name] = integer(params, name)?.toString() ?? null;
+  return searchPage(options, chosen, await findResults(db, params, options));
 }

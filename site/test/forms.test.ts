@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { wordForms } from "../src/forms.ts";
-import { vocabulary } from "../src/search.ts";
-import { stemWord } from "../src/stem.ts";
+import { wordForms } from "../src/worker/forms.ts";
+import { vocabulary } from "../src/worker/search.ts";
+import { stemWord } from "../src/worker/stem.ts";
 import { Site } from "./site.ts";
 
 async function formsIn(text: string, word: string): Promise<string[]> {

@@ -3,7 +3,7 @@
     "target": "es2024",
     "module": "esnext",
     "moduleResolution": "bundler",
-    "lib": ["es2025"],
+    "lib": ["es2026"],
     "types": ["@cloudflare/workers-types", "node"],
     "strict": true,
     "noEmit": true,
