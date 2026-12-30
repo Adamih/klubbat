@@ -8,7 +8,7 @@ python.uv_venv_auto = true
 [tasks.dev]
 description = "Build the site and run it on http://localhost:8787/"
 dir = "site"
-run = "npm run dev"
+run = "npm run dev --"
 
 [tasks.test]
 description = "Run all tests"
@@ -24,4 +24,17 @@ run = ["npm run types", "npm test"]
 [tasks.publish]
 description = "Publish the site to Cloudflare"
 dir = "site"
-run = "npm run publish"
+run = "npm run publish --"
+
+[tasks.check]
+description = "Compare the running site with the last build"
+dir = "site"
+run = "npm run check --"
+
+[tasks.ingest]
+description = "Collect new and corrected documents from the last 60 days"
+run = ".venv/bin/python -m ingest ingest_recent"
+
+[tasks.backup]
+description = "Copy the database and the extracted texts to backups/"
+run = ".venv/bin/python -m ingest backup_database"

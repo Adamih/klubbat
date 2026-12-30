@@ -36,9 +36,19 @@ i `data/logs/app.log` och på `/status/`. Filtrera bort raden vid behov:
 
 Delarna möts bara i databasen. Dess tabeller står i `ingest/schema/`.
 
-`mise run dev` bygger webbplatsen (några sekunder) och kör den på den egna datorn
-precis som hos Cloudflare. `mise run test` kör testerna för båda delarna. Mer om
-webbplatsen finns i `site/README.md`.
+Det vanligaste finns som mise-kommandon. Val skrivs efter `--`:
+
+| Kommando | Funktion |
+|---|---|
+| `mise run dev` | Bygg webbplatsen och kör den på http://localhost:8787/, precis som hos Cloudflare. `-- --no-build` visar det senaste bygget. |
+| `mise run check` | Jämför webbplatsen som kör med det senaste bygget. |
+| `mise run test` | Kör testerna för båda delarna, och typkontrollen. |
+| `mise run ingest` | Hämta nya och ändrade dokument från de senaste 60 dagarna. `-- --days 90` väljer en annan period. |
+| `mise run backup` | Kopiera databasen och de extraherade texterna. `-- --dest MAPP` väljer en annan plats, `-- --originals` tar med PDF:erna. |
+| `mise run publish -- --dry-run` | Visa vad som skulle laddas upp till Cloudflare. |
+| `mise run publish` | Publicera. |
+
+Mer om webbplatsen finns i `site/README.md`.
 
 ## Kommandon
 
