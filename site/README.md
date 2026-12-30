@@ -5,7 +5,7 @@ Insamlingen sköts av `ingest/` och beskrivs i projektets README.
 
 | Del | Innehåll |
 |---|---|
-| Statiska filer (`build/public/`) | Möten, dokument, versioner och övriga fasta sidor, stilar och skript |
+| Statiska filer (`build/public/`) | Möten, dokument, ledamöter, partier och övriga fasta sidor, stilar och skript |
 | Worker (`src/worker/`) | Sök, listorna Röstningar och Beslut, ärenden, ärendepunkter |
 | D1 `klubbat` (`schema.sql`) | Sökindex, sidtexter och innehållet till Workerns sidor |
 
